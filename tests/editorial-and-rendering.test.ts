@@ -152,19 +152,21 @@ describe("Corrections Partie 1 : encodage, HTTPS images & compatibilité ascenda
 describe("Synthèse Éditoriale & Illustration Libre de Droits", () => {
   it("produit un AppBlueprint riche et illustré pour une commune (Corte)", async () => {
     const ev = makeCorteLikeEvidence();
-    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false });
+    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
 
     const services = bp.sections.find((s) => s.key === "services")!;
     expect(services.items.length).toBeGreaterThanOrEqual(6);
     expect(services.items[0].pinned).toBe(true);
-    expect(services.items.every((i) => i.imageUrl?.startsWith("https://"))).toBe(true);
-    expect(services.items.every((i) => (i.blocks?.length ?? 0) >= 2)).toBe(true);
+    // Une image n'est attachée que si elle correspond au contenu : celles qui existent sont en HTTPS public
+    expect(services.items.filter((i) => i.imageUrl).every((i) => i.imageUrl!.startsWith("https://"))).toBe(true);
+    // Fiches composées : ≥ 2 blocs ; pages du site reprises telles quelles : texte publié (corps Markdown) + source
+    expect(services.items.every((i) => (i.blocks?.length ?? 0) >= 2 || (i.provenance.confidence === "extracted_web" && (i.bodyMarkdown?.length ?? 0) > 100))).toBe(true);
 
     // Actualités présentes même sans flux RSS grâce aux pages crawlées du site officiel
     const news = bp.sections.find((s) => s.key === "news");
     expect(news).toBeDefined();
     expect(news!.items.length).toBeGreaterThanOrEqual(2);
-    expect(news!.items.every((i) => i.imageUrl?.startsWith("https://"))).toBe(true);
+    expect(news!.items.filter((i) => i.imageUrl).every((i) => i.imageUrl!.startsWith("https://"))).toBe(true);
 
     // Conseil municipal hiérarchisé (Maire + Adjoints + Conseillers)
     const council = bp.sections.find((s) => s.key === "council")!;
@@ -176,7 +178,7 @@ describe("Synthèse Éditoriale & Illustration Libre de Droits", () => {
     const faq = bp.sections.find((s) => s.key === "faq")!;
     expect(faq.items.length).toBeGreaterThanOrEqual(4);
     expect(faq.items.every((i) => (i.bodyMarkdown?.length ?? 0) > 120)).toBe(true);
-    expect(faq.items.every((i) => i.imageUrl?.startsWith("https://"))).toBe(true);
+    expect(faq.items.filter((i) => i.imageUrl).every((i) => i.imageUrl!.startsWith("https://"))).toBe(true);
 
     // Home blocks contiennent la grille Accès rapide et des blocs de contenu
     expect(bp.homeBlocks.some((b) => b.kind === "shortcuts_grid")).toBe(true);
@@ -194,7 +196,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
     expect(splitFontCandidates("Marianne, Source Sans 3")).toEqual(["Marianne", "Source Sans 3"]);
 
     const ev = makeCorteLikeEvidence();
-    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false });
+    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
 
     const caller = new DryRunCaller([
       { id: 2, name: "Contact", type: "contact" },
@@ -327,7 +329,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
 
   it("re-publie une page voulue précédemment masquée (published: false) et ajoute les sous-catégories manquantes", async () => {
     const ev = makeCorteLikeEvidence();
-    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false });
+    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
 
     const caller = new DryRunCaller([{ id: 77, name: "Actualités", type: "articles" }]);
     const origCall = caller.callTool.bind(caller);
@@ -384,7 +386,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
 
   it("réessaie automatiquement sur rate_limited sans comptabiliser d'échec", async () => {
     const ev = makeCorteLikeEvidence();
-    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false });
+    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
     bp.brandDna.logoUrl = "https://www.mairie-corte.fr/themes/mcorte/images/LOGO-LAUREAT-2020-p.jpg";
 
     const caller = new DryRunCaller([{ id: 2, name: "Lessons", type: "articles" }]);
@@ -414,7 +416,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
 
   it("n'appelle jamais content_remove sur un category_id", async () => {
     const ev = makeCorteLikeEvidence();
-    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false });
+    const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
     bp.sections = bp.sections.filter((s) => s.key === "services");
     bp.homeBlocks = [];
 

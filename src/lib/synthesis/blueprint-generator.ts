@@ -24,10 +24,13 @@ import {
   composeRichFaq,
 } from "./editorial-composer";
 import { illustrateBlueprint, isTerritorialEntity } from "./royalty-free-images";
+import { attachTopicalImages } from "./topical-images";
+import { consolidateStaticSections } from "./page-layout";
 import { detectBusinessCategory, getProfile, resolveCopy, type BusinessProfile, type SectionTemplate } from "./profiles";
 import { runShadowAudit } from "./shadow-ux-audit";
 import { computeScore } from "./personalization-score";
 import { isLlmEnabled, llmStructured } from "./llm";
+import { composeCrawledPageItems, composePdfItems, defaultContentMode, mergeCrawledFirst, type ContentMode } from "./crawled-content";
 
 type Emit = (label: string, value?: string) => void;
 
@@ -179,6 +182,10 @@ export interface GenerateOptions {
   useLlm?: boolean;
   /** Permet de désactiver la recherche Wikimedia en direct pendant les tests unitaires hors ligne. */
   allowRemoteLookup?: boolean;
+  /** `crawled_first` (défaut) : l'app reprend d'abord les contenus publiés par la structure ; `curated` : guides rédigés. */
+  contentMode?: ContentMode;
+  /** `false` : garde toutes les rubriques en listes d'articles (par défaut, les infos stables deviennent des pages à blocs). */
+  pageLayout?: boolean;
 }
 
 export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOptions = {}): Promise<AppBlueprint> {
@@ -204,7 +211,8 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   const heritageGallery = territorial
     ? (ev.localContext.heritagePlaces ?? []).map((h) => ({ url: h.imageUrl, alt: h.name, roleHint: "gallery_item", provenance: P("wikidata", `Wikimedia Commons — ${h.commonsFile}`, "extracted_community", `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(h.commonsFile.replace(/ /g, "_"))}`) }))
     : [];
-  const gallery = [...siteGallery, ...heritageGallery.filter((h) => !siteGallery.some((g) => g.url === h.url))].slice(0, 12) as typeof siteGallery;
+  // Lieux remarquables d'abord (photos libres, légendées par le nom du lieu) ; photos du site pour compléter
+  const gallery = [...heritageGallery, ...siteGallery.filter((g) => !heritageGallery.some((h) => h.url === g.url))].slice(0, 12) as typeof siteGallery;
   const appName = shortAppName(
     restoreSpelling(shortAppName(e.kind === "public_body" && e.city ? e.city : e.displayName), [
       ev.communityData.wikipediaSummary,
@@ -262,7 +270,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
           places.push({
             title: est.name,
             summary: est.address,
-            imageUrl: hero?.url ?? (territorial ? ev.communityData.wikipediaImage : undefined),
+            imageUrl: places.length === 0 ? hero?.url ?? (territorial ? ev.communityData.wikipediaImage : undefined) : undefined, // la même photo sur chaque lieu serait sans rapport avec lui
             metadata: {
               address: est.address,
               latitude: est.lat,
@@ -425,11 +433,21 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
           if (freshFeed?.samples.length) base.liveFeedUrl = freshFeed.url;
           break;
         }
-        if (t.key === "services" && e.kind === "public_body") {
-          base.items = composeMunicipalityServices({ ev, appName, hours: bestHours(ev), phone: bestPhone(ev), addressForm: af });
-          break;
+        const composed =
+          t.key === "services" && e.kind === "public_body"
+            ? composeMunicipalityServices({ ev, appName, hours: bestHours(ev), phone: bestPhone(ev), addressForm: af })
+            : composeBusinessOfferItems({ ev, appName, profile, hours: bestHours(ev), phone: bestPhone(ev), email: bestEmail(ev) });
+        if ((opts.contentMode ?? defaultContentMode()) === "crawled_first") {
+          // Contenus réels d'abord : pages du site et PDF repris tels quels (un doute sera visible dans l'aperçu)
+          const crawled = [
+            ...composeCrawledPageItems(ev, { siteNames: [appName, e.displayName, e.legalName ?? ""], excludeRoles: ["news", "events", "faq", "contact", "about"] }),
+            ...composePdfItems(ev),
+          ];
+          base.items = mergeCrawledFirst(crawled, composed);
+          if (crawled.length) emit("Contenus du site", `${crawled.length} page(s)/document(s) du site repris tels quels dans « ${base.title} »`);
+        } else {
+          base.items = composed;
         }
-        base.items = composeBusinessOfferItems({ ev, appName, profile, hours: bestHours(ev), phone: bestPhone(ev), email: bestEmail(ev) });
       }
     }
     // Pas de rubrique vide dans l'app : une liste sans contenu sourcé (ex. flux d'actualités périmé) n'est pas créée
@@ -438,6 +456,13 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
       continue;
     }
     sections.push(base);
+  }
+
+  // Rubriques d'informations stables → pages à blocs (texte + image dessous) plutôt que listes d'articles
+  const layout = opts.pageLayout === false ? { sections, converted: [] as string[] } : consolidateStaticSections(sections);
+  if (layout.converted.length) {
+    sections.splice(0, sections.length, ...layout.sections);
+    emit("Mise en page", `${layout.converted.length} rubrique(s) en page à blocs plutôt qu'en liste d'articles : ${layout.converted.join(", ")}`);
   }
 
   /* ---------- Home ---------- */
@@ -486,7 +511,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
       officialLabels: e.officialLabels,
       landmarks: (ev.localContext.heritagePlaces ?? []).slice(0, 6).map((h) => ({ name: h.name, category: h.category })),
       events: ev.localContext.upcomingEvents.slice(0, 4).map((x) => ({ title: x.title, date: x.startsAt })),
-      services: audited.sections.find((s) => s.goodbarberType === "article" && s.key !== "faq")?.items.slice(0, 6).map((i) => ({ title: i.title, summary: i.summary })),
+      services: audited.sections.find((s) => (s.goodbarberType === "article" || layout.converted.includes(s.title)) && s.key !== "faq")?.items.slice(0, 6).map((i) => ({ title: i.title, summary: i.summary })),
     },
   });
 
@@ -558,6 +583,8 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   let bp: AppBlueprint = { ...draft, personalizationScore: computeScore(draft, ev) };
   emit("Illustration libre de droits", "Assignation d'images HD par rubrique et par fiche");
   bp = await illustrateBlueprint(bp, ev, { allowRemoteLookup: opts.allowRemoteLookup });
+  // Images adaptées au sujet de chaque rubrique (la ville elle-même, ou le domaine d'activité) pour les fiches restées sans photo
+  bp = await attachTopicalImages(bp, ev, { allowRemoteLookup: opts.allowRemoteLookup });
   bp = { ...bp, personalizationScore: computeScore(bp, ev) };
 
   if (opts.useLlm !== false && isLlmEnabled()) {

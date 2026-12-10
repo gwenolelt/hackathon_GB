@@ -520,7 +520,14 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       if (s.goodbarberType === "shop" && !isShopApp) warn("structure", `Rubrique « ${s.title} » (boutique) : le starter choisi n'a pas de boutique — produits listés en article.`);
       continue;
     }
-    const existing = pages.find((p) => normalizeLabel(p.name) === normalizeLabel(s.title));
+    const sameName = pages.filter((p) => normalizeLabel(p.name) === normalizeLabel(s.title));
+    // Une page du même nom mais d'un AUTRE type (ex. ancienne liste d'articles devenue page à blocs) ne peut pas
+    // recevoir ce contenu : on la masque et on crée la page du bon type.
+    const existing = sameName.find((p) => !p.type || p.type === type);
+    for (const stale of sameName.filter((p) => p !== existing && p.type && p.type !== type && p.id && p.published !== false)) {
+      await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "page", page: stale.id }, changes: [{ intent: "visibility", value: false }] });
+      warn("structure", `Page « ${stale.name} » (${stale.type}) masquée : « ${s.title} » est maintenant une page ${type}.`);
+    }
     if (existing) {
       if (existing.published === false && existing.id) {
         await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "page", page: existing.id }, changes: [{ intent: "visibility", value: true }] });
@@ -621,11 +628,17 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     const navLayoutRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: blockId, part: "block" }, intent: "layout" });
     const layoutAddr = navLayoutRead ? extractAddresses(navLayoutRead, "layout")[0] : undefined;
     const allowedLayouts = ((layoutAddr?.allowed as { values?: string[] } | undefined)?.values ?? []) as string[];
-    const shortcutLayout =
+    // Accès rapide = grille d'ICÔNES, jamais une pile de tuiles photo : sept tuiles plein-largeur avec des photos
+    // qui se ressemblent alourdissent la Home (et les photos du site ne parlent presque jamais de la rubrique).
+    // Les photos sont réservées aux blocs de contenu (carrousels, agenda) où elles illustrent un vrai élément.
+    const tileImages: Array<string | undefined> = [];
+    const iconLayout =
       allowedLayouts.find((v) => /grid with icon/i.test(v)) ??
       allowedLayouts.find((v) => /^shortcuts$/i.test(v)) ??
-      allowedLayouts.find((v) => /visual\s*shortcuts/i.test(v)) ??
-      allowedLayouts.find((v) => /shortcuts/i.test(v));
+      allowedLayouts.find((v) => /icon/i.test(v)) ??
+      allowedLayouts.find((v) => /shortcuts/i.test(v) && !/visual/i.test(v));
+    const shortcutLayout = iconLayout ?? allowedLayouts.find((v) => /shortcuts/i.test(v));
+    if (!iconLayout) warn("structure", "Grille d'accès rapide : pas de gabarit à icônes disponible sur ce modèle, un gabarit visuel est utilisé.");
     if (shortcutLayout && shortcutLayout !== layoutAddr?.value) {
       const r = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: blockId, part: "block" }, changes: [{ intent: "layout", value: shortcutLayout }] });
       if (r) counts.designChanges++;
@@ -665,9 +678,8 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
 
       const imgAddr = elAddrs.find((a) => a.intent === "images" && a.detail === "image");
       if (imgAddr) {
-        const gallery = bp.brandDna.galleryUrls;
-        const secImg = sp.s.items.find((it) => it.imageUrl)?.imageUrl ?? (gallery.length ? gallery[idx % gallery.length] : undefined) ?? bp.brandDna.heroImageUrl;
-        if (secImg && (await verifyImage(secImg))) {
+        const secImg = tileImages[idx];
+        if (secImg) {
           const rImg = await safeMcpCall("structure", "myapp_change", { ...target, target: elTarget, changes: [{ intent: "images", ...(imgAddr.item ? { item: imgAddr.item } : {}), detail: "image", value: secImg }] });
           if (rImg) counts.designChanges++;
         }
@@ -689,9 +701,14 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       if (btnVisAddr && btnVisAddr.value === true) {
         finalChanges.push({ intent: "visibility", item: "link.button", value: false });
       }
+      // Sous-titre : seulement s'il apporte quelque chose (jamais le titre répété) ; sinon on masque la ligne
+      const rawDesc = sp.s.items[0]?.title ?? "";
+      const descAddsInfo = rawDesc && normalizeLabel(rawDesc) !== normalizeLabel(sp.s.title) && sp.s.items.length > 1;
+      const descVis = elAddrs.find((a) => a.intent === "visibility" && a.item === "link.description");
+      if (!descAddsInfo && descVis && descVis.value === true) finalChanges.push({ intent: "visibility", item: "link.description", value: false });
       const wantedTexts: Record<string, string> = {
         "link.title": sp.s.title,
-        "link.description": sp.s.items[0]?.title ?? sp.s.rationale ?? bp.appName,
+        ...(descAddsInfo ? { "link.description": rawDesc } : {}),
         "link.button_title": "Ouvrir",
       };
       for (const a of elAddrs) {
@@ -745,7 +762,15 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     for (const pid of pendingRemovalIds) {
       const blk = rawBlocks().find((b) => String(b.id) === pid);
       if (blk?.type === "navigation" && pid !== heroId && pid !== shortcutsNavId) {
-        await configureShortcutsNavBlock(pid, secondaryNavList.length ? secondaryNavList : allSectionPages);
+        // Bloc de démo qu'on ne peut pas supprimer sans confirmation : on le masque plutôt que de le transformer en
+        // seconde pile de tuiles (c'était la source des tuiles répétées sur la Home)
+        const visRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: pid, part: "block" }, intent: "visibility" });
+        const blockVis = visRead ? extractAddresses(visRead, "visibility").find((a) => !a.item || a.item === "block" || a.item === "visible") : undefined;
+        const hidden = blockVis
+          ? await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: pid, part: "block" }, changes: [{ intent: "visibility", ...(blockVis.item ? { item: blockVis.item } : {}), value: false }] })
+          : undefined;
+        if (hidden) counts.designChanges++;
+        else await configureShortcutsNavBlock(pid, secondaryNavList.length ? secondaryNavList : allSectionPages);
       }
     }
   }
@@ -756,6 +781,24 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
   const ordered = [heroId, shortcutsNavId, ...featuredBlockIds, ...pendingRemovalIds].filter(Boolean).map(String);
   for (const [i, id] of ordered.entries()) {
     await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: id }, changes: [{ intent: "order", value: { position: i + 1 } }] });
+  }
+
+  // Blocs de contenu : une mise en page DIFFÉRENTE par bloc (carrousel, liste compacte, grille) pour que la Home
+  // ne répète pas le même motif. Valeurs permises lues d'abord ; jamais deux blocs voisins identiques.
+  if (!isDraft) {
+    const usedLayouts: string[] = [];
+    for (const [i, bid] of featuredBlockIds.entries()) {
+      const lr = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: bid, part: "block" }, intent: "layout" });
+      const la = lr ? extractAddresses(lr, "layout")[0] : undefined;
+      const allowed = ((la?.allowed as { values?: string[] } | undefined)?.values ?? []) as string[];
+      const kind = featured[i]?.hb.kind ?? "content_carousel";
+      const choice = pickHomeLayout(allowed, kind, usedLayouts);
+      if (choice) usedLayouts.push(choice);
+      if (choice && choice !== la?.value) {
+        const r = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: bid, part: "block" }, changes: [{ intent: "layout", value: choice }] });
+        if (r) counts.designChanges++;
+      }
+    }
   }
 
   // Afficher le titre d'en-tête de chaque bloc de contenu sur la Home (désactivé par défaut sur GoodBarber)
@@ -994,16 +1037,20 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
           warn("content", `Page « ${s.title} » : id numérique non lu, corps de page non rempli.`);
           continue;
         }
+        // Page à blocs : pour chaque fiche, un bloc texte (titre + corps) PUIS son image dessous. Pas de bannière
+        // répétée en tête quand les fiches portent leurs propres images ; la FAQ n'a pas d'images par question.
         const pageBlocks: Array<Record<string, unknown>> = [];
-        const bannerImg = items.find((i) => i.imageUrl)?.imageUrl ?? bp.brandDna.heroImageUrl;
-        if (bannerImg && (await verifyImage(bannerImg))) {
-          pageBlocks.push({ kind: "photo", image: bannerImg, alt_text: s.title.slice(0, 200) });
+        const isFaq = s.key === "faq";
+        const anyOwnImage = !isFaq && items.some((i) => i.imageUrl);
+        if (!anyOwnImage && !isFaq && s.goodbarberType === "about" && bp.brandDna.heroImageUrl && (await verifyImage(bp.brandDna.heroImageUrl))) {
+          pageBlocks.push({ kind: "photo", image: bp.brandDna.heroImageUrl, alt_text: s.title.slice(0, 200) });
         }
         for (const it of items) {
           const q = it.blocks?.find((b) => b.kind === "quote" && b.text);
-          if (q?.text && pageBlocks.length < 9) pageBlocks.push({ kind: "quote", text: q.text.slice(0, 400) });
-          const html = `${it.title && items.length > 1 ? `<h3>${it.title}</h3>` : ""}${mdToHtml(it.bodyMarkdown ?? it.summary ?? "")}${sourceFootnote(it)}`;
-          if (pageBlocks.length < 10) pageBlocks.push({ kind: "text", text: html });
+          if (q?.text) pageBlocks.push({ kind: "quote", text: q.text.slice(0, 400) });
+          const html = `${it.title && items.length > 1 ? `<h2>${it.title}</h2>` : ""}${mdToHtml(it.bodyMarkdown ?? it.summary ?? "")}${sourceFootnote(it)}`;
+          pageBlocks.push({ kind: "text", text: html });
+          if (!isFaq && it.imageUrl && (await verifyImage(it.imageUrl))) pageBlocks.push({ kind: "photo", image: it.imageUrl, alt_text: it.title.slice(0, 200) });
         }
         const body = await safeMcpCall("content", "content_get", { type: "page", content_id: Number(pageId), with_blocks: true });
         const probe = normalizeLabel((items[0].bodyMarkdown ?? items[0].summary ?? "").slice(0, 80));
@@ -1025,8 +1072,11 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
             await safeMcpCall("content", "content_remove", { type: "page", target: "block", content_id: Number(pageId), block_id: bid });
           }
         }
-        const r = await safeMcpCall("content", "content_add", { ...target, type: "page", content_id: Number(pageId), blocks: pageBlocks.slice(0, 10) });
-        if (r) counts.contentItems++;
+        // content_add accepte 10 blocs par appel : une page longue est ajoutée par lots, dans l'ordre
+        for (const batch of chunkChanges(pageBlocks.slice(0, 40), 10)) {
+          const r = await safeMcpCall("content", "content_add", { ...target, type: "page", content_id: Number(pageId), blocks: batch });
+          if (r) counts.contentItems++;
+        }
         if (s.goodbarberType === "form" && s.formFields?.length) warn("content", `Formulaire « ${s.title} » : champs métier suggérés (${s.formFields.map((f) => f.label).join(", ")}) à vérifier dans le back-office.`);
       } else if (s.goodbarberType === "shop" && items.length) {
         if (!isShopApp) continue;
@@ -1295,6 +1345,23 @@ export function pickIcon(json: unknown, query: string): string | undefined {
   const q = normalizeLabel(query);
   const sorted = [...icons].sort((a, b) => Number(normalizeLabel(b.name ?? "") === q) - Number(normalizeLabel(a.name ?? "") === q) || rank(a.collection) - rank(b.collection));
   return sorted[0].icon_id;
+}
+
+/**
+ * Gabarit d'un bloc de contenu de la Home selon son rôle, en variant d'un bloc à l'autre :
+ * à la une → carrousel / story ; agenda → liste compacte ; galerie/carte → grille visuelle.
+ */
+export function pickHomeLayout(allowed: string[], kind: string, used: string[] = []): string | undefined {
+  const prefs: Record<string, RegExp[]> = {
+    content_carousel: [/carousel|slider|slide/i, /story/i, /visual card/i, /immersive/i],
+    events_preview: [/condensed|compact|list/i, /classic/i],
+    shop_featured: [/carousel|slider|grid/i],
+    gallery_strip: [/grid visual|grid/i, /carousel|slider/i, /checkerboard/i],
+    map_preview: [/condensed|compact|list/i],
+  };
+  const order = prefs[kind] ?? prefs.content_carousel;
+  const candidates = order.flatMap((re) => allowed.filter((v) => re.test(v)));
+  return candidates.find((v) => !used.includes(v)) ?? candidates[0];
 }
 
 /** Gabarit de liste parmi les valeurs permises : visuel si la rubrique est illustrée, condensé sinon. */

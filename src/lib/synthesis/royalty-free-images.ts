@@ -248,6 +248,22 @@ export function resolveSectorCatalogKeys(category: BusinessCategory, ev: Discove
   }
 }
 
+/** Métiers pour lesquels le catalogue contient des photos réellement spécifiques (choisies par code NAF). */
+const SPECIFIC_TRADE_KEYS = new Set(["plomberie_chauffage", "electricite_habitat", "menuiserie_artisanat", "boulangerie", "restaurant", "sport"]);
+
+/**
+ * Une photo du catalogue n'entre dans l'app que si elle correspond à CETTE structure :
+ *  - photo d'un lieu précis (ex. « Corte_Palais_National ») : uniquement si la ville de l'entité figure dans son nom,
+ *  - photo d'un métier précis : jamais pour une collectivité,
+ *  - photos « génériques » (bureau, tableau, salle informatique) : jamais — mieux vaut aucune image qu'une image sans rapport.
+ */
+export function isCatalogPhotoRelevant(key: string, photo: StockPhoto, ev: DiscoveryEvidence, territorial: boolean): boolean {
+  const city = foldText(ev.entity.city ?? "").replace(/\s+/g, "");
+  const hay = foldText(`${photo.url} ${photo.provenance.sourceUrl ?? ""}`).replace(/[\s_%-]+/g, "");
+  if (city.length >= 3 && hay.includes(city)) return true;
+  return !territorial && SPECIFIC_TRADE_KEYS.has(key);
+}
+
 /**
  * Interroge Wikimedia Commons (max 2 requêtes, cachées 30 min) pour récupérer des photos
  * libres de droits adaptées au territoire ou au secteur d'activité.
@@ -331,9 +347,9 @@ export function buildEvidencePhotoPool(ev: DiscoveryEvidence, category: Business
   }
   // 3. Recherche Wikimedia Commons sectorielle
   for (const c of commonsExtra) push(c.url, c.caption, c.provenance);
-  // 4. Catalogue libre de droits sectoriel vérifié (sans mélange inter-métiers)
+  // 4. Catalogue libre de droits sectoriel : uniquement des photos dont on est sûr qu'elles correspondent
   for (const key of resolveSectorCatalogKeys(category, ev)) {
-    for (const s of SECTOR_STOCK_CATALOG[key] ?? []) push(s.url, s.caption, s.provenance);
+    for (const s of SECTOR_STOCK_CATALOG[key] ?? []) if (isCatalogPhotoRelevant(key, s, ev, territorial)) push(s.url, s.caption, s.provenance);
   }
   return pool;
 }
@@ -368,7 +384,9 @@ function pickUnusedPhoto(pool: StockPhoto[], usedInSection: Set<string>, hintTex
       .sort((a, b) => b.hits - a.hits);
     if (scored[0].hits > 0) return scored[0].p;
   }
-  return candidates[offset % candidates.length];
+  // Pas de correspondance : aucune image plutôt qu'une image sans rapport avec le texte
+  void offset;
+  return undefined;
 }
 
 function attachPhotoToItem(item: SectionItem, photo: StockPhoto): SectionItem {

@@ -161,6 +161,9 @@ export function extractAddresses(res: McpToolResult, intent?: string): ChangeAdd
   const out: ChangeAddress[] = [];
   if (res.json !== undefined) {
     walk(res.json, (obj) => {
+      // La description de la cible (`target: {scope, item: {id, name, type}, part…}`) n'est pas une adresse modifiable :
+      // la prendre pour la première adresse faisait perdre les valeurs permises (gabarits, etc.).
+      if ("scope" in obj || (typeof obj.item === "object" && obj.item !== null)) return;
       const hasAddressShape = obj.intent !== undefined || obj.role !== undefined || obj.item !== undefined || obj.detail !== undefined;
       if (!hasAddressShape) return;
       if (intent && obj.intent !== undefined && obj.intent !== intent) return;

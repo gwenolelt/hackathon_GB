@@ -8,6 +8,7 @@ import { absoluteUrl, fetchJson, fetchText } from "@/lib/http";
 import type { LiveFeed } from "@/schemas/evidence";
 import { normalizeHex } from "./wcag-palette";
 import { classifyHost } from "./web-search";
+import { extractMainContent, removeSharedBoilerplate, renderText, sectionsByHeading, type ContentBlock, type ContentSection } from "./content-extractor";
 
 export interface CrawledImage {
   url: string;
@@ -29,7 +30,7 @@ export interface CrawlResult {
   manifest?: { name?: string; theme_color?: string; background_color?: string; icons: string[] };
   jsonLd: Record<string, unknown>[];
   socialLinks: Record<string, string>;
-  pages: Array<{ url: string; title: string; role: string; textExcerpt: string }>;
+  pages: Array<{ url: string; title: string; role: string; textExcerpt: string; sections?: ContentSection[] }>;
   images: CrawledImage[];
   cssColors: string[];
   cssVarColors: string[];
@@ -390,7 +391,7 @@ export function resolveSubpageTitle($p: cheerio.CheerioAPI, pageUrl: string, raw
   return cleanRaw || pageUrl;
 }
 
-function mainText($: cheerio.CheerioAPI): string {
+function legacyMainText($: cheerio.CheerioAPI): string {
   const extractFrom = (doc: cheerio.CheerioAPI): string => {
     doc("script, style, noscript, svg, iframe, form, nav, .menu, .cookie, #cookie, [class*='cookie'], [id*='cookie']").remove();
     doc("li").each((_, el) => {
@@ -417,6 +418,20 @@ function mainText($: cheerio.CheerioAPI): string {
   const clean = extractFrom($stripped);
   if (clean.length >= 80) return clean;
   return extractFrom(cheerio.load($.html()));
+}
+
+/**
+ * Texte principal d'une page : extracteur structuré (conteneur choisi par densité de liens, blocs typés).
+ * Repli sur l'ancien nettoyage par sélecteurs si l'extraction ne trouve presque rien (page atypique).
+ */
+function mainContent($: cheerio.CheerioAPI): { text: string; sections: ContentSection[]; blocks: ContentBlock[] } {
+  try {
+    const ex = extractMainContent($.html());
+    if (ex.text.length >= 80) return { text: ex.text, sections: sectionsByHeading(ex.blocks).slice(0, 12), blocks: ex.blocks };
+  } catch {
+    /* repli */
+  }
+  return { text: legacyMainText($), sections: [], blocks: [] };
 }
 
 export async function crawlSite(startUrl: string, opts: { maxPages?: number } = {}): Promise<CrawlResult> {
@@ -516,11 +531,13 @@ export async function crawlSite(startUrl: string, opts: { maxPages?: number } = 
 
   const homeImages = extractImages($, base, true);
   result.images.push(...homeImages);
-  const homeText = mainText($);
+  const homeContent = mainContent($);
+  const homeText = homeContent.text;
   if (!result.phone) result.phone = extractPlainPhone($.text());
   if (!result.email) result.email = extractPlainEmail($.text());
   result.isJsOnly = homeText.length < 200 && /__next|ng-version|data-reactroot|id="app"|id="root"/.test(home.text);
-  result.pages.push({ url: base, title: result.title ?? "Accueil", role: "home", textExcerpt: homeText.slice(0, 2400) });
+  result.pages.push({ url: base, title: result.title ?? "Accueil", role: "home", textExcerpt: homeText.slice(0, 2400), sections: homeContent.sections });
+  const pageBlocks: Array<{ page: number; blocks: ContentBlock[]; fullText: number }> = [{ page: result.pages.length - 1, blocks: homeContent.blocks, fullText: homeText.length }];
   let sample = homeText.slice(0, 3500);
 
   // Pages prioritaires : une par rôle d'abord
@@ -565,14 +582,34 @@ export async function crawlSite(startUrl: string, opts: { maxPages?: number } = 
       if (m) result.email = decodeURIComponent(m.replace("mailto:", "").split("?")[0]).trim();
     }
     result.images.push(...extractImages($p, u, false));
-    const body = mainText($p);
+    const { text: body, sections, blocks } = mainContent($p);
     if (!result.phone) result.phone = extractPlainPhone(body);
     if (!result.email) result.email = extractPlainEmail(body);
     const role = pageRole(u, title);
-    result.pages.push({ url: u, title, role, textExcerpt: body.slice(0, 2400) });
+    result.pages.push({ url: u, title, role, textExcerpt: body.slice(0, 2400), sections });
+    pageBlocks.push({ page: result.pages.length - 1, blocks, fullText: body.length });
     sample += "\n" + body.slice(0, 2000);
   }
-  result.textSample = sample.slice(0, 9000);
+  // Boilerplate de site : blocs identiques sur la plupart des pages (encart « En un clic », bandeau d'actus…)
+  const withBlocks = pageBlocks.filter((p) => p.blocks.length > 0);
+  if (withBlocks.length >= 3) {
+    const filtered = removeSharedBoilerplate(withBlocks.map((p) => p.blocks));
+    sample = "";
+    const emptied = new Set<number>();
+    withBlocks.forEach((p, i) => {
+      const text = renderText(filtered[i]);
+      const pg = result.pages[p.page];
+      pg.textExcerpt = text.slice(0, 2400);
+      pg.sections = sectionsByHeading(filtered[i]).slice(0, 12);
+      // Page réduite à l'encart commun du site (page de menu) : elle n'a pas de contenu propre à citer
+      if (text.length < 80) emptied.add(p.page);
+    });
+    result.pages = result.pages.filter((pg, idx) => pg.role === "home" || !emptied.has(idx));
+    for (const pg of result.pages) sample += "\n" + pg.textExcerpt.slice(0, 2000);
+    if (!result.phone) result.phone = extractPlainPhone(sample);
+    if (!result.email) result.email = extractPlainEmail(sample);
+  }
+  result.textSample = sample.trim().slice(0, 9000);
 
   // Exploitation du JSON-LD
   for (const o of result.jsonLd) {
