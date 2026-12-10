@@ -11,7 +11,7 @@ export const metadata: Metadata = {
     "Identifiez une entreprise, une association ou une collectivité, laissez le robot enquêter sur sa présence en ligne, puis créez une application mobile GoodBarber hyper-personnalisée et accessible.",
 };
 
-export const viewport: Viewport = { themeColor: "#15A0DA", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#FE6C75", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

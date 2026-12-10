@@ -13,14 +13,14 @@
   --font-display: var(--font-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, monospace;
 
-  --color-cerulean-40: #e9f9ff;
-  --color-cerulean-60: #dff6ff;
-  --color-cerulean-100: #c3ecfc;
-  --color-cerulean-300: #6fcbf0;
-  --color-cerulean-500: #15a0da;
-  --color-cerulean-600: #0089c2;
-  --color-cerulean-700: #006792;
-  --color-cerulean-800: #004461;
+  --color-cerulean-40: #fff1f2;
+  --color-cerulean-60: #ffe8ea;
+  --color-cerulean-100: #ffd6d9;
+  --color-cerulean-300: #ffa3a9;
+  --color-cerulean-500: #fe6c75;
+  --color-cerulean-600: #e1545d;
+  --color-cerulean-700: #c23a44;
+  --color-cerulean-800: #8f252d;
 
   --color-ink-900: #0f1d2c;
   --color-ink-850: #1c2a39;
@@ -63,7 +63,7 @@
 
   --shadow-soft: 0 1px 2px rgba(63, 73, 96, 0.06), 0 8px 24px rgba(63, 73, 96, 0.06);
   --shadow-lift: 0 2px 4px rgba(63, 73, 96, 0.06), 0 16px 40px rgba(63, 73, 96, 0.1);
-  --shadow-glow: 0 0 0 6px rgba(21, 160, 218, 0.14);
+  --shadow-glow: 0 0 0 4px rgba(254, 108, 117, 0.2);
 
   --animate-pulse-dot: pulse-dot 1.4s ease-in-out infinite;
   --animate-fade-up: fade-up 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -120,8 +120,8 @@
   .card {
     background: #fff;
     border-radius: var(--radius-l);
-    box-shadow: var(--shadow-soft);
-    border: 1px solid rgba(160, 181, 204, 0.25);
+    box-shadow: none;
+    border: 1px solid #e1e9f1;
   }
   .eyebrow {
     font-family: var(--font-display);
@@ -140,9 +140,8 @@
   .console-scroll::-webkit-scrollbar-thumb { background: rgba(160, 181, 204, 0.25); border-radius: 8px; }
   .hero-grid {
     background-image:
-      radial-gradient(circle at 12% 0%, rgba(21, 160, 218, 0.16), transparent 42%),
-      radial-gradient(circle at 92% 10%, rgba(254, 108, 117, 0.12), transparent 38%),
-      radial-gradient(circle at 50% 100%, rgba(140, 131, 240, 0.1), transparent 45%);
+      radial-gradient(circle at 50% 110%, rgba(254, 108, 117, 0.12), transparent 55%),
+      radial-gradient(circle at 90% 100%, rgba(255, 180, 33, 0.08), transparent 40%);
   }
 }
 

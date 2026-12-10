@@ -25,7 +25,6 @@ export function EntityAutocomplete({
   const [location, setLocation] = useState("");
   const [results, setResults] = useState<EntityCandidate[]>([]);
   const [loading, setLoading] = useState(false);
-  const [latency, setLatency] = useState<number>();
   const [searched, setSearched] = useState(false);
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState<EntityCandidate>();
@@ -59,14 +58,12 @@ export function EntityAutocomplete({
     const id = ++reqId.current;
     const t = setTimeout(async () => {
       setLoading(true);
-      const t0 = performance.now();
       try {
         const sp = new URLSearchParams({ kind, q });
         if (location.trim()) sp.set("location", location.trim());
         const r = await fetch(`/api/entities/search?${sp}`).then((x) => x.json());
         if (id !== reqId.current) return;
         setResults(r.results ?? []);
-        setLatency(Math.round(performance.now() - t0));
         setActive(0);
         setSearched(true);
       } catch {
@@ -126,10 +123,9 @@ export function EntityAutocomplete({
         </button>
         <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="eyebrow">Étape 2 · Identification</div>
-            <h1 className="mt-1 text-[34px] md:text-[40px] font-extrabold">{manual ? "Décrivez votre projet" : "Quelle structure créons-nous ?"}</h1>
+            <h1 className="text-[32px] md:text-[36px] font-extrabold">{manual ? "Décrivez votre projet" : "Quelle structure créons-nous ?"}</h1>
           </div>
-          <div role="tablist" aria-label="Profil" className="flex bg-white rounded-full p-1 shadow-soft">
+          <div role="tablist" aria-label="Profil" className="flex bg-white border border-ink-100 rounded-full p-1">
             {(["enterprise", "association", "public_body", "custom"] as EntityKind[]).map((k) => (
               <button
                 key={k}
@@ -138,7 +134,7 @@ export function EntityAutocomplete({
                 onClick={() => onKindChange(k)}
                 className={cx("h-9 px-3.5 rounded-full text-[13px] font-display font-bold transition cursor-pointer flex items-center gap-1.5", k === kind ? "bg-ink-850 text-white" : "text-ink-710 hover:bg-ink-50")}
               >
-                <Icon name={KIND_META[k].icon} size={15} /> {KIND_META[k].label}
+                {KIND_META[k].label}
               </button>
             ))}
           </div>
@@ -166,7 +162,7 @@ export function EntityAutocomplete({
                   aria-autocomplete="list"
                   className="flex-1 bg-transparent outline-none text-[17px] font-bold font-display placeholder:font-sans placeholder:font-normal placeholder:text-ink-600"
                 />
-                {loading && <Spinner className="text-cerulean-600" />}
+                {loading && <Spinner className="text-ink-500" />}
               </label>
               <label className="sm:w-[220px] flex items-center gap-2.5 px-4 h-14 rounded-m bg-mist focus-within:bg-white focus-within:shadow-glow transition">
                 <Icon name="pin" size={18} className="text-ink-500" />
@@ -182,37 +178,19 @@ export function EntityAutocomplete({
                     <button
                       onMouseEnter={() => setActive(i)}
                       onClick={() => select(r)}
-                      className={cx("w-full text-left rounded-m px-4 py-3.5 flex gap-4 items-start transition cursor-pointer", i === active ? "bg-cerulean-40" : "hover:bg-mist")}
+                      className={cx("w-full text-left rounded-m px-4 py-3 transition cursor-pointer", i === active ? "bg-ink-50" : "hover:bg-mist")}
                     >
-                      <span className={cx("grid place-items-center size-11 rounded-m shrink-0", r.activeStatus === "closed" ? "bg-ink-50 text-ink-500" : "bg-white text-cerulean-700 shadow-soft")}>
-                        <Icon name={meta.icon} />
-                      </span>
                       <span className="flex-1 min-w-0">
                         <span className="flex flex-wrap items-center gap-2">
-                          <span className="font-display font-extrabold text-[16px] text-ink-850">{r.displayName}</span>
+                          <span className="font-display font-bold text-[16px] text-ink-850">{r.displayName}</span>
                           {r.activeStatus === "closed" && <Badge tone="red">Fermée</Badge>}
-                          {r.collectivityLevel && <Badge tone="purple">{r.collectivityLevel}</Badge>}
                         </span>
-                        {r.legalName && r.legalName.toLowerCase() !== r.displayName.toLowerCase() && <span className="block text-[13px] text-ink-600">{r.legalName}</span>}
-                        <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13.5px] text-ink-710">
-                          {(r.city || r.postalCode) && (
-                            <span className="inline-flex items-center gap-1">
-                              <Icon name="pin" size={14} /> {[r.postalCode, r.city].filter(Boolean).join(" ")}
-                            </span>
-                          )}
+                        <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[13.5px] text-ink-600">
+                          {(r.city || r.postalCode) && <span>{[r.postalCode, r.city].filter(Boolean).join(" ")}</span>}
                           {r.nafLabel && <span>{r.nafLabel}</span>}
-                          {r.population ? <span>{r.population.toLocaleString("fr-FR")} hab.</span> : null}
-                        </span>
-                        <span className="mt-1.5 flex flex-wrap gap-1.5">
-                          {r.siren && <Badge>SIREN {r.siren}</Badge>}
-                          {r.rna && <Badge>RNA {r.rna}</Badge>}
-                          {r.inseeCode && !r.siren && <Badge>INSEE {r.inseeCode}</Badge>}
-                          {r.openEstablishmentsCount > 1 && <Badge tone="blue">{r.openEstablishmentsCount.toLocaleString("fr-FR")} établissements</Badge>}
-                          {r.officialLabels.slice(0, 3).map((l) => (
-                            <Badge key={l} tone="green">
-                              {l}
-                            </Badge>
-                          ))}
+                          {r.siren && <span>SIREN {r.siren}</span>}
+                          {r.rna && <span>RNA {r.rna}</span>}
+                          {r.inseeCode && !r.siren && <span>INSEE {r.inseeCode}</span>}
                         </span>
                       </span>
                     </button>
@@ -226,11 +204,6 @@ export function EntityAutocomplete({
                 <button onClick={() => { setManual(true); setManualName(query); setBoostOpen(true); }} className="font-bold text-cerulean-700 hover:underline cursor-pointer">
                   Continuer en saisie libre →
                 </button>
-              </div>
-            )}
-            {latency !== undefined && results.length > 0 && (
-              <div className="px-4 pt-1 pb-2 text-[12px] text-ink-600 flex items-center gap-1.5">
-                <Icon name="bolt" size={13} /> {results.length} résultats · bases publiques en {latency} ms · ↑↓ puis Entrée
               </div>
             )}
           </div>
@@ -257,48 +230,19 @@ export function EntityAutocomplete({
         {selected && (
           <div className="mt-7 card p-6 animate-fade-up">
             <div className="flex items-start gap-4">
-              <span className="grid place-items-center size-14 rounded-l bg-cerulean-40 text-cerulean-700 shrink-0">
-                <Icon name={meta.icon} size={28} />
-              </span>
               <div className="flex-1 min-w-0">
-                <div className="eyebrow flex items-center gap-1.5">
-                  <Icon name="shield" size={13} /> Fiche d&apos;identité officielle {enriching && <Spinner className="ml-1 size-3" />}
-                </div>
-                <h2 className="text-[24px] font-extrabold">{selected.displayName}</h2>
+                <h2 className="text-[24px] font-extrabold">
+                  {selected.displayName} {enriching && <Spinner className="ml-1 size-3" />}
+                </h2>
                 <p className="text-ink-710">{[selected.address, selected.nafLabel].filter(Boolean).join(" · ")}</p>
+                <p className="mt-1 text-[13.5px] text-ink-600">
+                  {[selected.siren ? `SIREN ${selected.siren}` : selected.rna ? `RNA ${selected.rna}` : selected.inseeCode ? `INSEE ${selected.inseeCode}` : undefined, selected.officialWebsite?.replace(/^https?:\/\//, "")].filter(Boolean).join(" · ")}
+                </p>
               </div>
               <Button variant="ghost" size="s" onClick={() => setSelected(undefined)}>
                 Changer
               </Button>
             </div>
-            <dl className="mt-5 grid sm:grid-cols-3 gap-3 text-[14px]">
-              {[
-                ["Identifiant", selected.siren ? `SIREN ${selected.siren}` : selected.rna ? `RNA ${selected.rna}` : selected.inseeCode ? `INSEE ${selected.inseeCode}` : "—"],
-                ["Établissements ouverts", String(selected.openEstablishmentsCount || 1)],
-                ["Statut", selected.activeStatus === "active" ? "En activité" : selected.activeStatus === "closed" ? "Fermée" : "Inconnu"],
-                ...(selected.population ? [["Population", `${selected.population.toLocaleString("fr-FR")} hab.`]] : []),
-                ...(selected.officialWebsite ? [["Site officiel", selected.officialWebsite.replace(/^https?:\/\//, "")]] : []),
-                ...(selected.officialPhone ? [["Téléphone", selected.officialPhone]] : []),
-                ...(selected.electedOfficials?.[0] ? [["Exécutif", `${selected.electedOfficials[0].name} (${selected.electedOfficials[0].role})`]] : []),
-                ...(selected.creationDate ? [["Création", new Date(selected.creationDate).toLocaleDateString("fr-FR")]] : []),
-              ].map(([k, v]) => (
-                <div key={k} className="rounded-m bg-mist px-4 py-3">
-                  <dt className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">{k}</dt>
-                  <dd className="font-bold text-ink-850 truncate" title={v}>
-                    {v}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            {selected.officialLabels.length > 0 && (
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {selected.officialLabels.map((l) => (
-                  <Badge key={l} tone="green">
-                    <Icon name="check" size={12} strokeWidth={3} /> {l}
-                  </Badge>
-                ))}
-              </div>
-            )}
             {selected.activeStatus === "closed" && (
               <p className="mt-4 rounded-m bg-begonia-50 text-begonia-700 px-4 py-3 text-[14px] font-bold flex gap-2 items-center">
                 <Icon name="alert" size={18} /> Cette structure est déclarée fermée : vérifiez qu&apos;il s&apos;agit bien de la bonne fiche.
@@ -310,12 +254,9 @@ export function EntityAutocomplete({
         {/* Boostez le robot : indices facultatifs */}
         <div className="mt-5 card overflow-hidden">
           <button onClick={() => setBoostOpen((o) => !o)} aria-expanded={boostOpen} className="w-full flex items-center gap-3 px-6 py-4 text-left cursor-pointer hover:bg-mist/60">
-            <span className="grid place-items-center size-9 rounded-full bg-begonia-50 text-begonia-700">
-              <Icon name="bolt" size={18} />
-            </span>
             <span className="flex-1">
-              <span className="block font-display font-bold text-ink-850">Boostez le robot {kind === "custom" ? "" : "(facultatif)"}</span>
-              <span className="block text-[13.5px] text-ink-600">Site, Instagram, Facebook, menu PDF, description libre : chaque indice améliore le score de personnalisation.</span>
+              <span className="block font-display font-bold text-ink-850">Ajouter des liens {kind === "custom" ? "" : "(facultatif)"}</span>
+              <span className="block text-[13.5px] text-ink-600">Site, réseaux sociaux, PDF, description.</span>
             </span>
             <Icon name="chevronDown" className={cx("text-ink-500 transition", boostOpen && "rotate-180")} />
           </button>
@@ -340,15 +281,13 @@ export function EntityAutocomplete({
         </div>
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
-          <p className="text-[13.5px] text-ink-600 flex items-center gap-2 max-w-[460px]">
-            <Icon name="shield" size={16} className="text-emerald-600 shrink-0" /> Aucune donnée inventée : chaque information sera sourcée et marquée de son niveau de confiance.
-          </p>
+          <span />
           <Button
             size="l"
             disabled={manual ? !manualName.trim() : !selected || enriching}
             onClick={() => (manual ? launchManual() : selected && onLaunch(selected, hints()))}
           >
-            <Icon name="radar" /> Lancer l&apos;enquête
+            Lancer l&apos;enquête
           </Button>
         </div>
       </div>

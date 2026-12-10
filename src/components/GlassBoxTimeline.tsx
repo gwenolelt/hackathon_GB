@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EntityCandidate } from "@/schemas/entity";
 import type { DiscoveryEvent, DiscoveryStage } from "@/schemas/evidence";
-import { Badge, Button, cx, Icon, Spinner } from "./ui";
+import { Button, cx, Icon, Spinner } from "./ui";
 
 const STAGES: Array<{ id: DiscoveryStage; circle: string; title: string; icon: string; desc: string }> = [
   { id: "official", circle: "Cercle 1", title: "Base officielle", icon: "shield", desc: "SIRENE · RNA · Service-Public · API Géo" },
@@ -76,20 +76,18 @@ export function GlassBoxTimeline({
     <section className="mx-auto max-w-[1320px] px-5 lg:px-8 pt-8 pb-16">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="eyebrow">Étape 3 · Enquête Glass-Box en temps réel</div>
-          <h1 className="mt-1 text-[32px] md:text-[38px] font-extrabold">{entity?.displayName ?? "Enquête"}</h1>
+          <h1 className="text-[32px] md:text-[38px] font-extrabold">{entity?.displayName ?? "Enquête"}</h1>
           <p className="text-ink-710">{[entity?.city, entity?.nafLabel ?? entity?.collectivityLevel].filter(Boolean).join(" · ")}</p>
         </div>
         <div className="flex items-center gap-3">
           <div className="text-right">
-            <div className="font-display font-extrabold text-[28px] tabular-nums text-ink-850">{((doneEv?.durationMs ?? elapsed) / 1000).toFixed(1)} s</div>
-            <div className="text-[13px] text-ink-600">
-              {found} sources exploitées · {signals.length} signaux
+            <div className="text-[14px] text-ink-600 tabular-nums">
+              {found} sources · {((doneEv?.durationMs ?? elapsed) / 1000).toFixed(0)} s
             </div>
           </div>
           {hasBlueprint && (
             <Button size="l" onClick={onOpenBlueprint} className="animate-fade-up">
-              Voir le dossier <Icon name="arrowRight" />
+              Voir le dossier
             </Button>
           )}
         </div>
@@ -109,26 +107,19 @@ export function GlassBoxTimeline({
         <ol className="card p-3 self-start">
           {STAGES.map((s) => {
             const st = stageStatus.get(s.id)?.status ?? "pending";
-            const count = sources.filter((x) => x.stage === s.id && x.status === "found").length;
             return (
-              <li key={s.id} className={cx("flex gap-3.5 items-start rounded-m px-3 py-3 transition", st === "running" && "bg-cerulean-40")}>
+              <li key={s.id} className={cx("flex gap-3.5 items-center rounded-m px-3 py-2.5 transition", st === "running" && "bg-ink-50")}>
                 <span
                   className={cx(
-                    "relative grid place-items-center size-10 rounded-full shrink-0 transition",
-                    st === "done" ? "bg-cerulean-700 text-white" : st === "running" ? "bg-white text-cerulean-700 shadow-glow" : st === "error" ? "bg-begonia-50 text-begonia-700" : "bg-ink-50 text-ink-500",
+                    "relative grid place-items-center size-8 rounded-full shrink-0 transition",
+                    st === "done" ? "bg-[#FE6C75] text-white" : st === "running" ? "bg-white text-ink-850 border border-ink-200" : st === "error" ? "bg-begonia-50 text-begonia-700" : "bg-ink-50 text-ink-500",
                   )}
                 >
                   {st === "done" ? <Icon name="check" size={18} strokeWidth={2.6} /> : st === "running" ? <Spinner className="size-[18px]" /> : <Icon name={s.icon} size={18} />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11.5px] font-display font-extrabold uppercase tracking-wider text-ink-600">{s.circle}</span>
-                    {count > 0 && <Badge tone="blue">{count}</Badge>}
-                  </div>
-                  <div className="font-display font-bold text-ink-850">{s.title}</div>
-                  <div className="text-[13px] text-ink-600 truncate" title={stageStatus.get(s.id)?.detail ?? s.desc}>
-                    {stageStatus.get(s.id)?.detail ?? s.desc}
-                  </div>
+                  <div className="font-display font-semibold text-ink-850">{s.title}</div>
+                  {stageStatus.get(s.id)?.detail && <div className="text-[13px] text-ink-600 truncate">{stageStatus.get(s.id)?.detail}</div>}
                 </div>
               </li>
             );
@@ -138,28 +129,21 @@ export function GlassBoxTimeline({
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 min-w-0">
           {/* Sources explorées */}
           <div>
-            <h2 className="text-[17px] font-bold mb-3 flex items-center gap-2">
-              <Icon name="radar" className="text-cerulean-600" size={18} /> Sources explorées
-            </h2>
+            <h2 className="text-[17px] font-bold mb-3">Sources</h2>
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {sources.map((s) => (
-                <div key={`${s.stage}:${s.source}`} className={cx("card px-4 py-3.5 animate-fade-up", s.status === "running" && "border-cerulean-300")}>
+                <div key={`${s.stage}:${s.source}`} className={cx("card px-4 py-3 animate-fade-up", s.status === "running" && "border-ink-300")}>
                   <div className="flex items-center gap-2">
                     <span
                       className={cx(
                         "size-2.5 rounded-full shrink-0",
-                        s.status === "found" ? "bg-leaf-500" : s.status === "running" ? "bg-cerulean-500 animate-pulse-dot" : s.status === "unavailable" ? "bg-ink-300" : "bg-sun-400",
+                        s.status === "found" ? "bg-leaf-500" : s.status === "running" ? "bg-[#FE6C75] animate-pulse-dot" : s.status === "unavailable" ? "bg-ink-300" : "bg-sun-400",
                       )}
                     />
                     <span className="font-display font-bold text-[14px] text-ink-850 truncate">{s.source}</span>
                     {s.durationMs !== undefined && <span className="ml-auto text-[12px] text-ink-600 tabular-nums">{(s.durationMs / 1000).toFixed(1)} s</span>}
                   </div>
                   <p className={cx("mt-1 text-[13px] leading-snug line-clamp-2", s.status === "unavailable" ? "text-ink-600" : "text-ink-710")}>{s.summary}</p>
-                  {s.url && (
-                    <a href={s.url} target="_blank" rel="noreferrer noopener" className="mt-1 text-[12px] text-cerulean-700 font-bold truncate block hover:underline">
-                      {s.url.replace(/^https?:\/\//, "")}
-                    </a>
-                  )}
                 </div>
               ))}
               {running &&
@@ -171,29 +155,20 @@ export function GlassBoxTimeline({
           {/* Console Glass-Box */}
           <div className="rounded-l bg-ink-900 text-ink-100 overflow-hidden shadow-lift">
             <div className="flex items-center gap-2 px-5 py-3 border-b border-white/10">
-              <span className="size-2.5 rounded-full bg-begonia-400" />
-              <span className="size-2.5 rounded-full bg-sun-400" />
-              <span className="size-2.5 rounded-full bg-leaf-500" />
-              <span className="ml-3 font-mono text-[12.5px] text-ink-300">signaux détectés — flux SSE</span>
-              {running && !finished && <span className="ml-auto text-[12px] font-mono text-cerulean-300 flex items-center gap-2"><span className="size-2 rounded-full bg-cerulean-300 animate-pulse-dot" /> en direct</span>}
+              <span className="text-[13px] text-ink-300">Informations trouvées</span>
+              {running && !finished && <span className="ml-auto size-2 rounded-full bg-[#FE6C75] animate-pulse-dot" aria-label="en direct" />}
             </div>
             <div ref={logRef} className="console-scroll max-h-[380px] overflow-auto px-5 py-4 font-mono text-[13px] leading-relaxed space-y-1.5">
-              {signals.length === 0 && <div className="text-ink-300">Initialisation du robot…</div>}
+              {signals.length === 0 && <div className="text-ink-300">Recherche en cours…</div>}
               {signals.map((s, i) => (
                 <div key={i} className="flex gap-3 animate-fade-up">
                   <span className={cx("mt-[7px] size-2 rounded-full shrink-0", CONF_DOT[s.confidence ?? "inferred_ai"])} title={s.confidence} />
                   <span>
-                    <span className="text-cerulean-300">{s.label}</span>
+                    <span className="text-[#FFA3A9]">{s.label}</span>
                     {s.value && <span className="text-ink-100"> → {s.value}</span>}
                   </span>
                 </div>
               ))}
-            </div>
-            <div className="px-5 py-2.5 border-t border-white/10 flex flex-wrap gap-4 text-[11.5px] text-ink-300 font-mono">
-              <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-leaf-500" /> officiel vérifié</span>
-              <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-cerulean-500" /> extrait du web</span>
-              <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-iris-400" /> communautaire</span>
-              <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-sun-400" /> déduit / IA</span>
             </div>
           </div>
         </div>

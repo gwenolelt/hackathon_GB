@@ -65,17 +65,10 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
       </button>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="eyebrow">Étape 5 · Création réelle dans GoodBarber</div>
-          <h1 className="mt-1 text-[32px] md:text-[38px] font-extrabold flex items-center gap-3">
+          <h1 className="text-[32px] md:text-[38px] font-extrabold flex items-center gap-3">
             <span className="size-9 rounded-s" style={{ background: p.primary }} aria-hidden="true" />
             {bp.appName}
           </h1>
-          <p className="text-ink-710">Serveur MCP officiel · https://mcp.goodbarber.dev/v2/mcp</p>
-        </div>
-        <div className="flex gap-3 text-center">
-          <Stat label="Appels MCP" value={calls.length} />
-          <Stat label="Refus gérés" value={failed} tone={failed ? "orange" : undefined} />
-          <Stat label="Auto-réparés" value={calls.filter((c) => c.repaired).length} />
         </div>
       </div>
 
@@ -122,11 +115,11 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
           {PHASES.map((ph, i) => {
             const st = phases[ph]?.status ?? "pending";
             return (
-              <li key={ph} className={cx("flex gap-3 items-start rounded-m px-3 py-3", st === "running" && "bg-cerulean-40")}>
+              <li key={ph} className={cx("flex gap-3 items-start rounded-m px-3 py-3", st === "running" && "bg-ink-50")}>
                 <span
                   className={cx(
                     "grid place-items-center size-9 rounded-full shrink-0 font-display font-extrabold text-[13px]",
-                    st === "done" ? "bg-cerulean-700 text-white" : st === "running" ? "bg-white text-cerulean-700 shadow-glow" : st === "error" ? "bg-begonia-50 text-begonia-700" : st === "skipped" ? "bg-ink-50 text-ink-600" : "bg-ink-50 text-ink-600",
+                    st === "done" ? "bg-[#FE6C75] text-white" : st === "running" ? "bg-white text-ink-850 border border-ink-200" : st === "error" ? "bg-begonia-50 text-begonia-700" : st === "skipped" ? "bg-ink-50 text-ink-600" : "bg-ink-50 text-ink-600",
                   )}
                 >
                   {st === "done" ? <Icon name="check" size={17} strokeWidth={2.6} /> : st === "running" ? <Spinner /> : st === "error" ? <Icon name="x" size={16} /> : i + 1}
@@ -144,7 +137,7 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
           {report?.previewUrl || report?.qrCodeDataUrl ? (
             <div className="card p-6 md:p-7 grid md:grid-cols-[260px_1fr] gap-7 items-center animate-fade-up">
               {report.qrCodeDataUrl && (
-                <div className="rounded-l bg-white p-3 border border-ink-100 shadow-soft">
+                <div className="rounded-l bg-white p-3 border border-ink-100 ">
                   <img src={report.qrCodeDataUrl} alt={`QR code de l'aperçu de ${bp.appName}`} className="w-full" />
                 </div>
               )}
@@ -153,35 +146,21 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
                   <Icon name="check" size={12} strokeWidth={3} /> {report.isDraft ? "Draft créé (72 h)" : "App créée dans votre compte"}
                 </Badge>
                 <h2 className="mt-3 text-[26px] font-extrabold">Scannez pour tester l&apos;app sur votre smartphone</h2>
-                <p className="mt-1 text-ink-710">Aperçu réel généré par GoodBarber (lien valable 1 h). Les changements de design apparaissent après « Publier » dans le back-office ; les contenus sont visibles immédiatement.</p>
+                <p className="mt-1 text-ink-710">Lien valable 1 h. Les changements de design apparaissent après « Publier » dans le back-office.</p>
                 <div className="mt-4 flex flex-wrap gap-3">
                   {report.previewUrl && (
                     <a href={report.previewUrl} target="_blank" rel="noreferrer noopener">
                       <Button size="m">
-                        <Icon name="eye" /> Ouvrir l&apos;aperçu
+                        Ouvrir l&apos;aperçu
                       </Button>
                     </a>
                   )}
                   <a href={report.backOfficeUrl ?? "https://www.goodbarber.com/"} target="_blank" rel="noreferrer noopener">
                     <Button variant="secondary" size="m">
-                      <Icon name="external" /> Back-office GoodBarber
+                      Back-office GoodBarber
                     </Button>
                   </a>
                 </div>
-                <dl className="mt-5 grid grid-cols-3 sm:grid-cols-5 gap-2 text-center">
-                  {[
-                    ["Pages", report.counts.pagesAdded],
-                    ["Blocs Home", report.counts.homeBlocksAdded],
-                    ["Design", report.counts.designChanges],
-                    ["Contenus", report.counts.contentItems],
-                    ["Produits", report.counts.products],
-                  ].map(([k, v]) => (
-                    <div key={k as string} className="rounded-m bg-mist py-2">
-                      <dd className="font-display font-extrabold text-[20px] text-ink-850">{v}</dd>
-                      <dt className="text-[11.5px] font-bold text-ink-600">{k}</dt>
-                    </div>
-                  ))}
-                </dl>
               </div>
             </div>
           ) : (
@@ -193,17 +172,12 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
             )
           )}
 
-          {/* Journal des appels MCP */}
-          <div className="rounded-l bg-ink-900 text-ink-100 overflow-hidden shadow-lift">
-            <div className="flex items-center gap-2 px-5 py-3 border-b border-white/10">
-              <Icon name="plug" size={16} className="text-cerulean-300" />
-              <span className="font-mono text-[12.5px] text-ink-300">journal des appels MCP — cliquez pour le détail</span>
-              {running && (
-                <span className="ml-auto text-[12px] font-mono text-cerulean-300 flex items-center gap-2">
-                  <span className="size-2 rounded-full bg-cerulean-300 animate-pulse-dot" /> en cours
-                </span>
-              )}
-            </div>
+          {/* Journal des appels MCP (replié par défaut) */}
+          <details className="rounded-l bg-ink-900 text-ink-100 overflow-hidden" open={!!error}>
+            <summary className="flex items-center gap-2 px-5 py-3 cursor-pointer list-none text-[13px] text-ink-200">
+              Détail technique ({calls.length} appels{failed ? `, ${failed} refus` : ""})
+              {running && <span className="ml-auto size-2 rounded-full bg-[#FE6C75] animate-pulse-dot" aria-label="en cours" />}
+            </summary>
             <div ref={logRef} className="console-scroll max-h-[460px] overflow-auto py-2 font-mono text-[12.5px]">
               {calls.length === 0 && <div className="px-5 py-3 text-ink-300">Connexion au serveur MCP…</div>}
               {calls.map((c) => (
@@ -211,7 +185,7 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
                   <button onClick={() => setOpenCall(openCall === c.id ? undefined : c.id)} className="w-full text-left px-5 py-1.5 flex items-center gap-3 hover:bg-white/5 cursor-pointer">
                     <span className={cx("size-2 rounded-full shrink-0", c.ok ? "bg-leaf-500" : "bg-begonia-400")} />
                     <span className="text-ink-300 w-[74px] shrink-0">{c.phase}</span>
-                    <span className="text-cerulean-300 font-bold">{c.tool}</span>
+                    <span className="text-[#FFA3A9] font-bold">{c.tool}</span>
                     {c.repaired && <span className="text-sun-400">↻ réparé</span>}
                     {c.changeId && <span className="text-ink-300 truncate">#{c.changeId}</span>}
                     <span className="ml-auto text-ink-300 tabular-nums shrink-0">{c.durationMs} ms</span>
@@ -225,31 +199,20 @@ export function ProvisioningView({ blueprint: bp, onBack, onReconnect }: { bluep
                 </div>
               ))}
             </div>
-          </div>
+          </details>
 
           {warnings.length > 0 && (
-            <div className="card p-5">
-              <div className="font-display font-bold text-ink-850 flex items-center gap-2">
-                <Icon name="alert" size={18} className="text-sun-800" /> Points d&apos;attention ({warnings.length})
-              </div>
+            <details className="card p-5">
+              <summary className="font-display font-semibold text-ink-850 cursor-pointer">Points d&apos;attention ({warnings.length})</summary>
               <ul className="mt-2 grid gap-1.5 text-[13.5px] text-ink-710 list-disc pl-5">
                 {warnings.map((w, i) => (
                   <li key={i}>{w}</li>
                 ))}
               </ul>
-            </div>
+            </details>
           )}
         </div>
       </div>
     </section>
-  );
-}
-
-function Stat({ label, value, tone }: { label: string; value: number; tone?: "orange" }) {
-  return (
-    <div className="card px-4 py-2.5 min-w-[96px]">
-      <div className={cx("font-display font-extrabold text-[24px] tabular-nums", tone === "orange" ? "text-sun-800" : "text-ink-850")}>{value}</div>
-      <div className="text-[12px] font-bold text-ink-600">{label}</div>
-    </div>
   );
 }

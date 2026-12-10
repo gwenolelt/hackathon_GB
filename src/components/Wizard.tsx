@@ -140,11 +140,9 @@ export function Wizard() {
       <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-ink-100">
         <div className="mx-auto max-w-[1320px] px-5 lg:px-8 h-[68px] flex items-center gap-6">
           <button onClick={restart} className="flex items-center gap-2.5 shrink-0 cursor-pointer" aria-label="Recommencer">
-            <Logo />
-            <span className="leading-tight text-left">
-              <span className="block font-display font-extrabold text-[17px] text-ink-850">Éclaireur</span>
-              <span className="block text-[11.5px] text-ink-600 font-bold tracking-wide">pour GoodBarber</span>
-            </span>
+            <img src="/goodbarber-logo.svg" alt="GoodBarber" className="h-8 w-auto" />
+            <span className="h-6 w-px bg-ink-200" aria-hidden="true" />
+            <span className="font-display font-bold text-[15px] text-ink-850">Éclaireur</span>
           </button>
           <nav aria-label="Étapes" className="hidden md:flex items-center gap-1 mx-auto">
             {STEPS.map((s, i) => {
@@ -230,29 +228,6 @@ export function Wizard() {
         {step === 5 && blueprint && <ProvisioningView blueprint={blueprint} onBack={() => setStep(4)} onReconnect={() => connectGb(blueprint.runId, true)} />}
       </main>
 
-      <footer className="border-t border-ink-100 bg-white">
-        <div className="mx-auto max-w-[1320px] px-5 lg:px-8 py-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-ink-600">
-          <span>Données : Annuaire des Entreprises (INSEE/SIRENE, RNA), API Géo, Annuaire Service-Public, OpenAgenda, OpenStreetMap, Wikipédia.</span>
-          <span className="ml-auto">Création réelle via le serveur MCP officiel GoodBarber v2 · OAuth 2.1 + PKCE</span>
-        </div>
-      </footer>
     </div>
-  );
-}
-
-function Logo() {
-  return (
-    <svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
-      <defs>
-        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#15A0DA" />
-          <stop offset="1" stopColor="#006792" />
-        </linearGradient>
-      </defs>
-      <rect width="40" height="40" rx="12" fill="url(#lg)" />
-      <circle cx="18" cy="18" r="8.5" fill="none" stroke="#fff" strokeWidth="3" />
-      <path d="M24.5 24.5 30 30" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" />
-      <circle cx="18" cy="18" r="3" fill="#FE6C75" />
-    </svg>
   );
 }

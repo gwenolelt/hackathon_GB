@@ -64,20 +64,20 @@ export function Icon({ name, size = 20, className, strokeWidth = 1.75 }: { name:
 /* ---------------- Boutons (pill, tailles S/M/L du DS GoodBarber) ---------------- */
 type Variant = "primary" | "secondary" | "ghost" | "dark" | "danger";
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-cerulean-700 text-white hover:bg-cerulean-800 shadow-[0_6px_18px_rgba(0,103,146,0.28)]",
-  secondary: "bg-white text-ink-850 border border-ink-200 hover:border-cerulean-500 hover:text-cerulean-700",
+  primary: "bg-[#FE6C75] text-white hover:bg-[#E1545D]",
+  secondary: "bg-white text-ink-850 border border-ink-850 hover:bg-ink-850 hover:text-white",
   ghost: "bg-transparent text-cerulean-700 hover:bg-cerulean-40",
   dark: "bg-ink-850 text-white hover:bg-ink-900",
   danger: "bg-white text-begonia-700 border border-begonia-100 hover:bg-begonia-50",
 };
-const SIZES = { s: "h-9 px-4 text-[14px] gap-1.5", m: "h-11 px-5 text-[15px] gap-2", l: "h-14 px-7 text-[16px] gap-2.5" };
+const SIZES = { s: "h-9 px-4 text-[14px] gap-1.5", m: "h-11 px-5 text-[15px] gap-2", l: "h-[58px] px-8 text-[16px] gap-2.5" };
 
 export function Button({ variant = "primary", size = "m", className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: keyof typeof SIZES }) {
   return (
     <button
       {...rest}
       className={cx(
-        "inline-flex items-center justify-center rounded-full font-display font-bold transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] cursor-pointer whitespace-nowrap",
+        "inline-flex items-center justify-center rounded-full font-display font-semibold transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] cursor-pointer whitespace-nowrap",
         VARIANTS[variant],
         SIZES[size],
         className,
@@ -91,7 +91,7 @@ export function Button({ variant = "primary", size = "m", className, children, .
 export function Badge({ tone = "neutral", children, className, title }: { tone?: "neutral" | "blue" | "green" | "orange" | "red" | "purple" | "dark"; children: ReactNode; className?: string; title?: string }) {
   const tones = {
     neutral: "bg-ink-50 text-ink-710",
-    blue: "bg-cerulean-40 text-cerulean-800",
+    blue: "bg-ink-50 text-ink-710",
     green: "bg-[#e7f8ea] text-leaf-700",
     orange: "bg-sun-50 text-sun-800",
     red: "bg-begonia-50 text-begonia-700",

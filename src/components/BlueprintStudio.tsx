@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { AppBlueprint, BlueprintSection, GapPrompt } from "@/schemas/blueprint";
 import type { DiscoveryEvidence } from "@/schemas/evidence";
-import { Badge, Button, cx, Icon, PRESENCE_DESC, PRESENCE_LABELS, ProvenanceBadge, SectionTitle, Spinner } from "./ui";
+import { Badge, Button, cx, Icon, PRESENCE_LABELS, ProvenanceBadge, SectionTitle, Spinner } from "./ui";
 import { PhoneMockup } from "./PhoneMockup";
 
 const TYPE_META: Record<BlueprintSection["goodbarberType"], { label: string; icon: string }> = {
@@ -25,7 +25,7 @@ const SCORE_PARTS: Array<{ key: keyof AppBlueprint["personalizationScore"]["brea
   { key: "localAndLive", label: "Local & flux vivants" },
 ];
 
-const COPILOT_SUGGESTIONS = ["Passe en tutoiement", "Mets une couleur principale verte", "Ajoute une rubrique Galerie", "Mode sombre", "Retire le custom code"];
+const COPILOT_SUGGESTIONS = ["Passe en tutoiement", "Mode sombre"];
 
 export function BlueprintStudio({
   blueprint: bp,
@@ -70,41 +70,23 @@ export function BlueprintStudio({
   return (
     <section className="mx-auto max-w-[1320px] px-5 lg:px-8 pt-8 pb-20">
       <button onClick={onBack} className="inline-flex items-center gap-1.5 text-[14px] font-bold text-ink-600 hover:text-ink-850 cursor-pointer">
-        <Icon name="arrowLeft" size={16} /> Revoir l&apos;enquête
+        <Icon name="arrowLeft" size={16} /> Retour
       </button>
 
       <div className="mt-3 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-7 items-start">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 min-w-0">
           {/* En-tête du dossier */}
-          <div className="card p-6 md:p-7 relative overflow-hidden">
-            <div className="absolute -right-16 -top-16 size-56 rounded-full opacity-[0.12]" style={{ background: p.primary }} />
-            <div className="eyebrow">Étape 4 · Dossier d&apos;hyper-personnalisation · v{bp.version}</div>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <h1 className="text-[32px] md:text-[38px] font-extrabold">{bp.appName}</h1>
-              <Badge tone="dark">{bp.businessLabel}</Badge>
-              <Badge tone={bp.synthesisMode === "llm" ? "purple" : "neutral"} title={bp.synthesisMode === "llm" ? "Rédaction assistée par Claude, sources citées" : "Règles métier déterministes"}>
-                <Icon name={bp.synthesisMode === "llm" ? "sparkles" : "layers"} size={12} /> {bp.synthesisMode === "llm" ? "Synthèse Claude" : "Synthèse déterministe"}
-              </Badge>
-            </div>
+          <div className="card p-6 md:p-7">
+            <h1 className="text-[32px] md:text-[38px] font-extrabold">{bp.appName}</h1>
             <p className="mt-1.5 text-[17px] text-ink-710">{bp.tagline}</p>
-            <div className="mt-5 grid md:grid-cols-[auto_1fr] gap-5 items-center">
-              <PresenceMeter level={bp.onlinePresenceLevel} />
-              <p className="text-[14.5px] text-ink-710 leading-relaxed">
-                <span className="font-display font-bold text-ink-850">Stratégie : </span>
-                {bp.presenceStrategy}
-              </p>
-            </div>
-            <div className="mt-5 flex flex-wrap gap-2 text-[13px]">
-              <Badge tone="blue">Starter GoodBarber : {bp.goodbarberTarget.starter}</Badge>
-              <Badge tone="blue">Registre : {bp.goodbarberTarget.register}</Badge>
-              <Badge tone="blue">Navigation : {bp.goodbarberTarget.recommendedMenuType.replace(/_/g, " ")}</Badge>
-              <Badge tone="blue">{bp.goodbarberTarget.appType === "ecommerce" ? "App e-commerce" : "App de contenu"}</Badge>
-            </div>
+            <p className="mt-3 text-[14px] text-ink-600">
+              {bp.businessLabel} · présence en ligne : {(PRESENCE_LABELS[bp.onlinePresenceLevel] ?? "").toLowerCase()}
+            </p>
           </div>
 
           {/* Score + Smart Gap Prompts */}
           <div className="card p-6 md:p-7">
-            <SectionTitle icon="star" eyebrow="Score de personnalisation" title="Ce que nous savons vraiment de cette structure" />
+            <h3 className="text-[19px] font-bold mb-4">Score de personnalisation</h3>
             <div className="grid md:grid-cols-[180px_1fr] gap-7 items-center">
               <ScoreRing value={score.total} />
               <div className="grid gap-3">
@@ -115,7 +97,7 @@ export function BlueprintStudio({
                       <span className="tabular-nums text-ink-850">{score.breakdown[s.key]}/20</span>
                     </div>
                     <div className="mt-1 h-2 rounded-full bg-ink-50 overflow-hidden">
-                      <div className="h-full rounded-full bg-gradient-to-r from-cerulean-500 to-cerulean-700 transition-all duration-700" style={{ width: `${(score.breakdown[s.key] / 20) * 100}%` }} />
+                      <div className="h-full rounded-full bg-cerulean-500 transition-all duration-700" style={{ width: `${(score.breakdown[s.key] / 20) * 100}%` }} />
                     </div>
                   </div>
                 ))}
@@ -123,9 +105,7 @@ export function BlueprintStudio({
             </div>
             {score.gapPrompts.length > 0 && (
               <div className="mt-6 pt-5 border-t border-ink-100">
-                <h4 className="font-display font-bold text-ink-850 flex items-center gap-2">
-                  <Icon name="bolt" size={18} className="text-begonia-500" /> Smart Gap Prompts — 3 actions pour gagner des points
-                </h4>
+                <h4 className="font-display font-bold text-ink-850">Pour améliorer le score</h4>
                 <div className="mt-3 grid gap-3">
                   {score.gapPrompts.map((g) => (
                     <GapPromptRow key={g.id} gap={g} onSubmit={(value) => refine({ gapId: g.id, value })} />
@@ -137,15 +117,10 @@ export function BlueprintStudio({
 
           {/* Brand DNA */}
           <div className="card p-6 md:p-7">
-            <SectionTitle
-              icon="palette"
-              eyebrow="Brand DNA"
-              title={bp.brandDna.isNoBrandRescue ? "Identité générée (No-Brand Rescue)" : "Identité visuelle extraite"}
-              right={p.wasAutoHealed ? <Badge tone="green"><Icon name="shield" size={12} /> Auto-corrigée WCAG AA</Badge> : <Badge tone="green"><Icon name="check" size={12} /> Conforme WCAG AA</Badge>}
-            />
+            <h3 className="text-[19px] font-bold mb-4">Identité visuelle</h3>
             <div className="grid lg:grid-cols-2 gap-6">
               <div>
-                <div className="text-[13px] font-bold text-ink-600 uppercase tracking-wide mb-2">Palette accessible ({p.mode === "dark" ? "sombre" : "claire"})</div>
+                <div className="text-[13px] font-bold text-ink-600 mb-2">Palette</div>
                 <div className="grid grid-cols-4 gap-2">
                   {[
                     ["Primaire", p.primary],
@@ -174,78 +149,18 @@ export function BlueprintStudio({
                 )}
               </div>
               <div>
-                <div className="text-[13px] font-bold text-ink-600 uppercase tracking-wide mb-2">Contrastes vérifiés</div>
-                <ul className="grid gap-1.5 text-[13.5px]">
-                  {[
-                    ["Texte / fond", p.contrastRatios.textOnBackground, 4.5],
-                    ["Texte / surface", p.contrastRatios.textOnSurface, 4.5],
-                    ["Texte sur primaire", p.contrastRatios.textOnPrimary, 4.5],
-                    ["Primaire / fond (UI)", p.contrastRatios.primaryOnBackground, 3],
-                    ["Texte secondaire / fond", p.contrastRatios.textSecondaryOnBackground, 4.5],
-                  ].map(([label, ratio, min]) => (
-                    <li key={label as string} className="flex items-center justify-between rounded-s bg-mist px-3 py-2">
-                      <span className="text-ink-710">{label}</span>
-                      <span className="flex items-center gap-2">
-                        <span className="font-mono font-bold tabular-nums">{(ratio as number).toFixed(2)}:1</span>
-                        {(ratio as number) >= (min as number) ? <Badge tone="green">AA</Badge> : <Badge tone="red">Échec</Badge>}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {p.healLog.length > 0 && (
-                  <details className="mt-3 text-[13px] text-ink-710">
-                    <summary className="cursor-pointer font-bold text-cerulean-700">Journal d&apos;auto-correction ({p.healLog.length})</summary>
-                    <ul className="mt-2 list-disc pl-5 space-y-0.5">
-                      {p.healLog.map((l, i) => (
-                        <li key={i}>{l}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </div>
-            </div>
-            <div className="mt-6 grid md:grid-cols-3 gap-4">
-              <div className="rounded-m bg-mist p-4">
-                <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">Typographies</div>
-                <div className="mt-1 text-[22px] font-bold" style={{ fontFamily: `"${bp.brandDna.fontHeading}"` }}>
-                  {bp.brandDna.fontHeading}
-                </div>
-                <div className="text-[14px] text-ink-710" style={{ fontFamily: `"${bp.brandDna.fontBody}"` }}>
-                  {bp.brandDna.fontBody} — texte courant lisible
-                </div>
-              </div>
-              <div className="rounded-m bg-mist p-4 flex items-center gap-3">
-                {bp.brandDna.logoUrl ? (
-                  <img src={bp.brandDna.logoUrl} alt="Logo retenu" className="size-16 rounded-m object-contain bg-white p-1" />
-                ) : (
-                  <span className="grid place-items-center size-16 rounded-m font-display font-extrabold text-[22px]" style={{ background: p.primary, color: p.textOnPrimary }}>
-                    {bp.brandDna.monogramText}
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">Logo / icône</div>
-                  <div className="mt-1">{bp.brandDna.logoProvenance ? <ProvenanceBadge p={bp.brandDna.logoProvenance} compact /> : <Badge tone="orange">Monogramme généré</Badge>}</div>
-                </div>
-              </div>
-              <div className="rounded-m bg-mist p-4">
-                <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">Ton de la marque</div>
-                <div className="mt-1 font-bold text-ink-850">
-                  {bp.toneOfVoice.addressForm === "tu" ? "Tutoiement" : bp.toneOfVoice.addressForm === "vous" ? "Vouvoiement" : "Neutre"} ·{" "}
-                  {{ formal: "formel", warm_professional: "chaleureux & pro", casual: "décontracté", enthusiastic: "enthousiaste" }[bp.toneOfVoice.formality]}
-                </div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {bp.toneOfVoice.signatureKeywords.slice(0, 5).map((k) => (
-                    <Badge key={k}>{k}</Badge>
-                  ))}
-                </div>
+                <div className="text-[13px] font-bold text-ink-600 mb-2">Typographies</div>
+                <div className="text-[22px] font-bold" style={{ fontFamily: `"${bp.brandDna.fontHeading}"` }}>{bp.brandDna.fontHeading}</div>
+                <div className="text-[14px] text-ink-710" style={{ fontFamily: `"${bp.brandDna.fontBody}"` }}>{bp.brandDna.fontBody}</div>
+                <p className="mt-3 text-[13px] text-ink-600">Contrastes vérifiés (WCAG AA){p.wasAutoHealed ? ", couleurs ajustées si besoin" : ""}.</p>
               </div>
             </div>
             {(bp.brandDna.heroImageUrl || bp.brandDna.galleryUrls.length > 0) && (
               <div className="mt-5">
-                <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide mb-2">Médias curés (icônes, bannières cookies et logos partenaires exclus)</div>
+                <div className="text-[13px] font-bold text-ink-600 mb-2">Photos retenues</div>
                 <div className="flex gap-2 overflow-x-auto pb-1">
-                  {[bp.brandDna.heroImageUrl, ...bp.brandDna.galleryUrls].filter(Boolean).slice(0, 8).map((u) => (
-                    <img key={u} src={u!} alt="" className="h-24 w-36 shrink-0 rounded-m object-cover bg-ink-50" loading="lazy" />
+                  {[bp.brandDna.heroImageUrl, ...bp.brandDna.galleryUrls].filter(Boolean).slice(0, 8).map((u, i) => (
+                    <img key={`${i}-${u}`} src={u!} alt="" className="h-24 w-36 shrink-0 rounded-m object-cover bg-ink-50" loading="lazy" />
                   ))}
                 </div>
               </div>
@@ -254,45 +169,20 @@ export function BlueprintStudio({
 
           {/* Architecture */}
           <div className="card p-6 md:p-7">
-            <SectionTitle icon="layers" eyebrow="Architecture mobile-first" title={`${bp.sections.length} rubriques typées GoodBarber`} />
+            <h3 className="text-[19px] font-bold mb-4">{bp.sections.length} rubriques</h3>
             <div className="grid gap-3">
               {bp.sections.map((s) => (
                 <SectionRow key={s.key} s={s} />
               ))}
             </div>
-            <div className="mt-5 rounded-m bg-mist p-4">
-              <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">Blocs de la Home (dans l&apos;ordre)</div>
-              <ol className="mt-2 flex flex-wrap gap-2">
-                {[...bp.homeBlocks].sort((a, b) => a.order - b.order).map((b) => (
-                  <li key={b.order} className="rounded-full bg-white px-3 py-1 text-[13px] font-bold text-ink-710 shadow-soft">
-                    {b.order}. {b.title}
-                  </li>
-                ))}
-              </ol>
-            </div>
-            {bp.liveFeeds.length > 0 && (
-              <div className="mt-4 rounded-m bg-cerulean-40 p-4">
-                <div className="text-[12px] font-bold text-cerulean-800 uppercase tracking-wide flex items-center gap-1.5">
-                  <Icon name="rss" size={14} /> Flux vivants branchés (contenus mis à jour automatiquement)
-                </div>
-                <ul className="mt-2 grid gap-1 text-[13.5px]">
-                  {bp.liveFeeds.map((f) => (
-                    <li key={f.url} className="flex gap-2 items-center">
-                      <Badge tone="blue">{f.kind}</Badge>
-                      <a href={f.url} target="_blank" rel="noreferrer noopener" className="truncate text-cerulean-800 hover:underline">
-                        {f.url}
-                      </a>
-                      <span className="text-ink-600 shrink-0">{f.sampleCount} éléments</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
           </div>
 
+          <details className="card p-6 group">
+            <summary className="cursor-pointer font-display font-bold text-ink-850 text-[17px] list-none flex items-center justify-between">Détails avancés <Icon name="chevronDown" size={18} className="text-ink-500 group-open:rotate-180 transition" /></summary>
+            <div className="mt-5 grid gap-6">
           {/* Shadow UX audit */}
-          <div className="card p-6 md:p-7">
-            <SectionTitle icon="users" eyebrow="Audit UX « Shadow Personas »" title="3 usagers simulés testent l'app avant vous" />
+          <div>
+            <SectionTitle icon="users" eyebrow="" title="Test par 3 profils d'usagers" />
             <div className="grid md:grid-cols-3 gap-3">
               {bp.shadowUxAudit.personas.map((pp) => (
                 <div key={pp.name} className={cx("rounded-m p-4 border", pp.passed ? "bg-white border-ink-100" : "bg-begonia-50 border-begonia-100")}>
@@ -320,8 +210,8 @@ export function BlueprintStudio({
 
           {/* Rétention + Custom code */}
           <div className="grid lg:grid-cols-2 gap-6">
-            <div className="card p-6">
-              <SectionTitle icon="bell" eyebrow="Pack rétention" title="Notifications & géofencing" />
+            <div>
+              <SectionTitle icon="bell" eyebrow="" title="Notifications suggérées" />
               <ul className="grid gap-2.5">
                 {bp.retentionPack.suggestedPushes.map((push, i) => (
                   <li key={i} className="rounded-m bg-mist p-3">
@@ -340,10 +230,10 @@ export function BlueprintStudio({
               )}
             </div>
             {bp.customCodeIdea && (
-              <div className="card p-6">
+              <div>
                 <SectionTitle
                   icon="code"
-                  eyebrow="Section Custom Code (Studio)"
+                  eyebrow=""
                   title={bp.customCodeIdea.title}
                   right={<Badge tone={bp.customCodeIdea.enabled ? "green" : "neutral"}>{bp.customCodeIdea.enabled ? "Activée" : "Désactivée"}</Badge>}
                 />
@@ -359,6 +249,9 @@ export function BlueprintStudio({
               </div>
             )}
           </div>
+
+            </div>
+          </details>
 
           {/* Journal des sources */}
           <details className="card p-6">
@@ -399,10 +292,9 @@ export function BlueprintStudio({
           <PhoneMockup bp={bp} />
           <div className="card p-4">
             <div className="font-display font-bold text-ink-850 flex items-center gap-2">
-              <Icon name="wand" size={18} className="text-iris-600" /> Co-pilote
+              Modifier avec une phrase
             </div>
-            <p className="text-[12.5px] text-ink-600">Modifiez le dossier en langage naturel — WCAG et audit UX recalculés.</p>
-            <form
+                        <form
               className="mt-2.5 flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -442,7 +334,7 @@ export function BlueprintStudio({
             )}
           </div>
           <Button size="l" onClick={onCreate} className="w-full">
-            <Icon name="phone" /> {gbConnected ? "Créer mon app dans GoodBarber" : "Connecter GoodBarber & créer"}
+            {gbConnected ? "Créer mon app dans GoodBarber" : "Connecter GoodBarber & créer"}
           </Button>
           <Button
             variant="secondary"
@@ -457,28 +349,11 @@ export function BlueprintStudio({
               setRegenBusy(false);
             }}
           >
-            {regenBusy ? <Spinner /> : <Icon name="refresh" size={15} />} Régénérer &amp; enrichir les contenus
+            {regenBusy ? <Spinner /> : null} Régénérer les contenus
           </Button>
-          <p className="text-[12px] text-ink-600 text-center -mt-2">Création réelle via le serveur MCP GoodBarber v2 — rien n&apos;est simulé.</p>
-        </aside>
+                  </aside>
       </div>
     </section>
-  );
-}
-
-function PresenceMeter({ level }: { level: number }) {
-  return (
-    <div className="rounded-m bg-mist px-4 py-3 min-w-[230px]">
-      <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">Présence en ligne</div>
-      <div className="mt-1.5 flex gap-1">
-        {[0, 1, 2, 3].map((i) => (
-          <span key={i} className={cx("h-2 flex-1 rounded-full", i <= level ? "bg-cerulean-600" : "bg-ink-100")} />
-        ))}
-      </div>
-      <div className="mt-1.5 font-display font-bold text-ink-850" title={PRESENCE_DESC[level]}>
-        Niveau {level} · {PRESENCE_LABELS[level] ?? "—"}
-      </div>
-    </div>
   );
 }
 
@@ -522,7 +397,7 @@ function GapPromptRow({ gap, onSubmit }: { gap: GapPrompt; onSubmit: (value: str
         <label htmlFor={`gap-${gap.id}`} className="text-[14px] text-ink-850 font-bold">
           {gap.label}
         </label>
-        <Badge tone="orange">+{gap.impactPoints} pts</Badge>
+        <span className="text-[12.5px] font-semibold text-ink-600 shrink-0">+{gap.impactPoints} pts</span>
       </div>
       <div className="flex gap-2">
         <input
