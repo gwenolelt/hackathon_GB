@@ -180,8 +180,10 @@ describe("Synthèse Éditoriale & Illustration Libre de Droits", () => {
     expect(faq.items.every((i) => (i.bodyMarkdown?.length ?? 0) > 120)).toBe(true);
     expect(faq.items.filter((i) => i.imageUrl).every((i) => i.imageUrl!.startsWith("https://"))).toBe(true);
 
-    // Home blocks contiennent la grille Accès rapide et des blocs de contenu
-    expect(bp.homeBlocks.some((b) => b.kind === "shortcuts_grid")).toBe(true);
+    // Home blocks épurés : 1 bannière Hero unique (Visual, sans slider ni menu secondaire) + blocs de contenu
+    expect(bp.homeBlocks[0]?.kind).toBe("hero");
+    expect(bp.homeBlocks[0]?.layoutHint).toBe("Visual");
+    expect(bp.homeBlocks.some((b) => b.kind === "shortcuts_grid")).toBe(false);
     expect(bp.brandDna.heroImageUrl).toMatch(/^https:\/\//);
 
     // Custom Code inclut les vraies données de Corte et gb-microapp-root dès le départ
@@ -254,20 +256,15 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
       .map((c) => (c.args.target as { page?: string }).page);
     expect(hiddenPages).toEqual(expect.arrayContaining(["2", "3"]));
 
-    // Jamais de home_block type: "shortcuts"
+    // Jamais de home_block type: "shortcuts" ni de menu secondaire de raccourcis ajouté sur la Home
     const invalidShortcut = caller.calls.find((c) => c.name === "myapp_add" && (c.args.add as { kind?: string; type?: string }).kind === "home_block" && (c.args.add as { type?: string }).type === "shortcuts");
     expect(invalidShortcut).toBeUndefined();
+    const extraNavAdded = caller.calls.filter((c) => c.name === "myapp_add" && (c.args.add as { kind?: string; type?: string }).kind === "home_block" && (c.args.add as { type?: string }).type === "navigation");
+    expect(extraNavAdded.length).toBeLessThanOrEqual(1);
 
-    // Bloc navigation "Accès rapide" créé avec intent="layout" -> Visual Shortcuts sans jamais appeler type='shortcuts'
-    const navShortcutBlock = caller.calls.find((c) => c.name === "myapp_add" && (c.args.add as { kind?: string; type?: string; name?: string }).kind === "home_block" && (c.args.add as { type?: string }).type === "navigation" && (c.args.add as { name?: string }).name === "Accès rapide");
-    expect(navShortcutBlock).toBeDefined();
+    // Bannière Hero unique configurée avec layout "Visual" (sans slider) et textes de l'entité
     const layoutReads = caller.calls.filter((c) => c.name === "myapp_get_app" && (c.args.target as { scope?: string } | undefined)?.scope === "home_block" && !(c.args.target as { element?: string } | undefined)?.element && c.args.intent === "layout");
     expect(layoutReads.length).toBeGreaterThanOrEqual(1);
-    const layoutChange = caller.calls.find((c) => c.name === "myapp_change" && (c.args.target as { scope?: string }).scope === "home_block" && ((c.args.changes as Array<{ intent?: string; value?: string }>)[0]?.intent === "layout"));
-    expect(["Grid with icon", "Shortcuts", "Visual Shortcuts"]).toContain((layoutChange?.args.changes as Array<{ value?: string }>)[0]?.value);
-    const blockLinks = caller.calls.filter((c) => c.name === "myapp_add" && (c.args.add as { kind?: string }).kind === "block_link");
-    // 1er lien par défaut réutilisé → exactement 5 ajouts pour 6 raccourcis
-    expect(blockLinks.length).toBe(5);
     const linkTextChanges = caller.calls.filter(
       (c) =>
         c.name === "myapp_change" &&
@@ -275,7 +272,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
         (c.args.target as { element?: string }).element?.startsWith("link:") &&
         (c.args.changes as Array<{ intent?: string }>).some((ch) => ch.intent === "texts"),
     );
-    expect(linkTextChanges.length).toBeGreaterThanOrEqual(6);
+    expect(linkTextChanges.length).toBe(1);
     for (const c of linkTextChanges) {
       const titleCh = (c.args.changes as Array<{ item?: string; value?: string }>).find((ch) => ch.item === "link.title");
       expect(titleCh?.value).toBeTruthy();
@@ -330,8 +327,10 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
   it("re-publie une page voulue précédemment masquée (published: false) et ajoute les sous-catégories manquantes", async () => {
     const ev = makeCorteLikeEvidence();
     const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
+    const newsTitle = bp.sections.find((s) => s.key === "news")!.title;
+    const mapTitle = bp.sections.find((s) => s.key === "around")!.title;
 
-    const caller = new DryRunCaller([{ id: 77, name: "Actualités", type: "articles" }]);
+    const caller = new DryRunCaller([{ id: 77, name: newsTitle, type: "articles" }]);
     const origCall = caller.callTool.bind(caller);
     caller.callTool = async (name, args) => {
       if (name === "myapp_get_app" && !args.target && args.app) {
@@ -342,8 +341,8 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
             app: { id: "4661799", name: "Corte", menu_type: "tab_bar" },
             pages: [
               { id: "1", name: "Home", type: "home", published: true },
-              { id: "77", name: "Actualités", type: "articles", published: false, in_menu: true },
-              { id: "88", name: "Carte de la ville", type: "map", published: true, in_menu: true },
+              { id: "77", name: newsTitle, type: "articles", published: false, in_menu: true },
+              { id: "88", name: mapTitle, type: "map", published: true, in_menu: true },
             ],
             home_blocks: [{ id: "b1", name: "Hero", type: "navigation" }],
           },
@@ -355,7 +354,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
           text: "",
           json: {
             sections: [
-              { id: 88, name: "Carte de la ville", categories: [{ id: 880, title: "Catégorie principale" }] },
+              { id: 88, name: mapTitle, categories: [{ id: 880, title: "Catégorie principale" }] },
             ],
           },
         };
@@ -419,8 +418,9 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
     const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false, pageLayout: false });
     bp.sections = bp.sections.filter((s) => s.key === "services");
     bp.homeBlocks = [];
+    const servicesTitle = bp.sections[0].title;
 
-    const caller = new DryRunCaller([{ id: 77, name: "Démarches & services", type: "articles" }]);
+    const caller = new DryRunCaller([{ id: 77, name: servicesTitle, type: "articles" }]);
     const origCall = caller.callTool.bind(caller);
     caller.callTool = async (name, args) => {
       if (name === "myapp_get_app" && !args.target && args.app) {
@@ -431,7 +431,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
             app: { id: "4661799", name: "Corte", menu_type: "side_menu" },
             pages: [
               { id: "1", name: "Home", type: "home", published: true },
-              { id: "77", name: "Démarches & services", type: "articles", published: true, in_menu: true },
+              { id: "77", name: servicesTitle, type: "articles", published: true, in_menu: true },
             ],
             home_blocks: [{ id: "b1", name: "Link", type: "navigation" }],
           },
@@ -441,7 +441,7 @@ describe("Compilateur MCP v2 & Studio Custom Code", () => {
         return {
           isError: false,
           text: "",
-          json: { sections: [{ id: 77, title: "Démarches & services", categories: [{ id: 17079191, title: "Catégorie principale" }] }] },
+          json: { sections: [{ id: 77, title: servicesTitle, categories: [{ id: 17079191, title: "Catégorie principale" }] }] },
         };
       }
       if (name === "content_get" && args.type === "article") {

@@ -5,10 +5,11 @@
  * - Palette WCAG auto-corrigée, Tone of Voice, Shadow Personas, Score + Smart Gap Prompts.
  */
 import { z } from "zod";
-import type { AppBlueprint, BlueprintSection, HomeBlock, SectionItem } from "@/schemas/blueprint";
+import type { AppBlueprint, BlueprintSection, SectionItem } from "@/schemas/blueprint";
 import type { DiscoveryEvidence, Provenance } from "@/schemas/evidence";
 import { foldText, nowIso, titleCase } from "@/lib/http";
-import { buildAccessiblePalette, isNearlyNeutral, normalizeHex, paletteFromSeed, pickBrandColor } from "@/lib/discovery/wcag-palette";
+import { buildAccessiblePalette, hexToOklch, isNearlyNeutral, normalizeHex, paletteFromSeed, pickBrandColor } from "@/lib/discovery/wcag-palette";
+import { isPlatformDefault } from "@/lib/discovery/brand-color";
 import { chooseFonts, toGbRegister } from "@/lib/discovery/vision-brand";
 import { monogramInitials, monogramSvg } from "@/lib/discovery/asset-curator";
 import { describeTone } from "@/lib/discovery/tone-of-voice";
@@ -30,6 +31,17 @@ import { detectBusinessCategory, getProfile, resolveCopy, type BusinessProfile, 
 import { runShadowAudit } from "./shadow-ux-audit";
 import { computeScore } from "./personalization-score";
 import { isLlmEnabled, llmStructured } from "./llm";
+import {
+  buildPersonalizedHomeBlocks,
+  buildPersonalizedTagline,
+  chooseLayoutVariant,
+  detectSpecialty,
+  entitySeed,
+  listLayoutHintForSection,
+  personalizePushes,
+  personalizeSectionTitle,
+  pickVariant,
+} from "./personalization-engine";
 import { composeCrawledPageItems, composePdfItems, defaultContentMode, mergeCrawledFirst, type ContentMode } from "./crawled-content";
 
 type Emit = (label: string, value?: string) => void;
@@ -83,11 +95,40 @@ export function restoreSpelling(name: string, texts: Array<string | undefined>):
   return name;
 }
 
-/** Palette brute à partir des preuves visuelles (identique à vision-brand, rejouable hors crawl). */
+/** Palette brute à partir des preuves visuelles : conserve la couleur principale ET les vraies couleurs secondaires/accents scrapées sur le site. */
 export function rawPaletteFromEvidence(ev: DiscoveryEvidence, sectorSeed: string) {
   const theme = ev.visualRaw.themeColor && !isNearlyNeutral(ev.visualRaw.themeColor) ? normalizeHex(ev.visualRaw.themeColor) : undefined;
   const picked = theme ?? pickBrandColor(ev.visualRaw.extractedColorsHex);
-  return { raw: paletteFromSeed(picked ?? sectorSeed), isNoBrandRescue: !picked };
+  const base = paletteFromSeed(picked ?? sectorSeed);
+  if (!picked) return { raw: base, isNoBrandRescue: true };
+
+  const primaryOklch = hexToOklch(base.primary);
+  const distinctScraped: string[] = [];
+  for (const c of ev.visualRaw.extractedColorsHex) {
+    const hex = normalizeHex(c)?.toUpperCase();
+    if (!hex || hex === base.primary || isPlatformDefault(hex)) continue;
+    const o = hexToOklch(hex);
+    if (o.c < 0.045 || o.l > 0.94 || o.l < 0.12) continue;
+    const hueDiff = Math.min(Math.abs(o.h - primaryOklch.h), 360 - Math.abs(o.h - primaryOklch.h));
+    const lightDiff = Math.abs(o.l - primaryOklch.l);
+    if (hueDiff < 25 && lightDiff < 0.25) continue;
+    if (distinctScraped.some((prev) => {
+      const po = hexToOklch(prev);
+      const hd = Math.min(Math.abs(o.h - po.h), 360 - Math.abs(o.h - po.h));
+      return hd < 20 && Math.abs(o.l - po.l) < 0.2;
+    })) continue;
+    distinctScraped.push(hex);
+    if (distinctScraped.length >= 2) break;
+  }
+
+  return {
+    raw: {
+      ...base,
+      ...(distinctScraped[0] ? { secondary: distinctScraped[0] } : {}),
+      ...(distinctScraped[1] ? { accent: distinctScraped[1] } : distinctScraped[0] ? { accent: distinctScraped[0] } : {}),
+    },
+    isNoBrandRescue: false,
+  };
 }
 
 function sectionRequirementMet(t: SectionTemplate, ev: DiscoveryEvidence, galleryCount: number, factsFaqCount: number): boolean {
@@ -195,6 +236,9 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   const profile: BusinessProfile = getProfile(category);
   const tone = ev.toneOfVoice;
   const af = tone.addressForm;
+  const seed = entitySeed(ev);
+  const specialty = detectSpecialty(ev, category);
+  if (specialty.label) emit("Spécialité détectée", specialty.label);
 
   /* ---------- Brand DNA ---------- */
   const { raw, isNoBrandRescue } = rawPaletteFromEvidence(ev, profile.sectorSeed);
@@ -235,10 +279,20 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   /* ---------- Rubriques typées (Web-to-Mobile) ---------- */
   const facts = factsFaq(ev, af);
   const sections: BlueprintSection[] = [];
+  const usedTitles = new Set<string>();
   for (const t of profile.sections) {
     if (!sectionRequirementMet(t, ev, gallery.length, facts.length)) continue;
     if (sections.some((s) => s.key === t.key)) continue;
-    const base: BlueprintSection = { key: t.key, title: resolveCopy(t.title, af), goodbarberType: t.type, inMainMenu: t.inMainMenu, iconHint: t.icon, rationale: t.rationale, items: [] };
+    const personalizedTitle = personalizeSectionTitle(t, {
+      category,
+      specialty,
+      addressForm: af,
+      city: e.city,
+      appName,
+      seed,
+      usedTitles,
+    });
+    const base: BlueprintSection = { key: t.key, title: personalizedTitle, goodbarberType: t.type, inMainMenu: t.inMainMenu, iconHint: t.icon, rationale: t.rationale, items: [] };
     switch (t.type) {
       case "event": {
         // Un événement récurrent (ex. « Apéro des randonneurs ») n'apparaît qu'une fois : prochaine date seulement
@@ -356,7 +410,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
           base.items = composeCouncilItems(ev, appName);
           break;
         }
-        base.items = composeAboutItems(ev, appName, { territorial }).slice(0, 6);
+        base.items = composeAboutItems(ev, appName, { territorial, seed }).slice(0, 6);
         break;
       }
       case "photo": {
@@ -381,21 +435,32 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
         ]
           .filter(Boolean)
           .join("\n");
+        const formHeading = personalizedTitle || resolveCopy(profile.formTitle, af);
         const formMd = [
-          `## ${resolveCopy(profile.formTitle, af)}`,
+          `## ${formHeading} — ${appName}`,
           ev.webData.description ? ev.webData.description : undefined,
           `### Éléments à préciser\n${fieldsList}`,
           directLine ? `### Contact direct\n${directLine}` : undefined,
         ]
           .filter(Boolean)
           .join("\n\n");
+        const formQuote = ph
+          ? pickVariant(
+              [
+                `Besoin d'une réponse rapide ? Appelez ${appName} au ${ph.value}.`,
+                `Ligne directe ${appName} : ${ph.value} — ou utilisez le formulaire ci-dessous.`,
+              ] as const,
+              seed,
+              70,
+            )
+          : `Précisez votre besoin${e.city ? ` (${e.city})` : ""} pour l'équipe de ${appName}.`;
         base.items = [
           {
-            title: resolveCopy(profile.formTitle, af),
-            summary: af === "tu" ? "Remplis le formulaire, on te répond vite." : "Remplissez le formulaire, nous vous répondons rapidement.",
+            title: formHeading,
+            summary: af === "tu" ? `Écris à ${appName}, réponse rapide garantie.` : `Adressez votre demande à ${appName}.`,
             bodyMarkdown: formMd,
             blocks: [
-              { kind: "quote", text: ph ? `Besoin d'une réponse rapide ? Appelez le ${ph.value}.` : "Précisez votre besoin et vos coordonnées ci-dessous." },
+              { kind: "quote", text: formQuote },
               { kind: "text", text: formMd },
             ],
             provenance: ph?.prov ?? AI("Formulaire métier proposé — à valider"),
@@ -417,7 +482,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
       default: {
         if (t.key === "faq") {
           const offerTitles = sections.find((s) => s.goodbarberType === "article" && s.key !== "faq" && s.key !== "news")?.items.map((i) => i.title);
-          base.items = composeRichFaq({ ev, appName, category, hours: bestHours(ev), phone: bestPhone(ev), email: bestEmail(ev), offerTitles });
+          base.items = composeRichFaq({ ev, appName, category, hours: bestHours(ev), phone: bestPhone(ev), email: bestEmail(ev), offerTitles, seed, addressForm: af, specialtyLabel: specialty.label });
           break;
         }
         if (["news", "blog"].includes(t.key)) {
@@ -435,7 +500,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
         }
         const composed =
           t.key === "services" && e.kind === "public_body"
-            ? composeMunicipalityServices({ ev, appName, hours: bestHours(ev), phone: bestPhone(ev), addressForm: af })
+            ? composeMunicipalityServices({ ev, appName, hours: bestHours(ev), phone: bestPhone(ev), addressForm: af, seed })
             : composeBusinessOfferItems({ ev, appName, profile, hours: bestHours(ev), phone: bestPhone(ev), email: bestEmail(ev) });
         if ((opts.contentMode ?? defaultContentMode()) === "crawled_first") {
           // Contenus réels d'abord : pages du site et PDF repris tels quels (un doute sera visible dans l'aperçu)
@@ -458,33 +523,95 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
     sections.push(base);
   }
 
-  // Rubriques d'informations stables → pages à blocs (texte + image dessous) plutôt que listes d'articles
-  const layout = opts.pageLayout === false ? { sections, converted: [] as string[] } : consolidateStaticSections(sections);
+  // Rubriques dynamiques complémentaires si des sources riches existent hors du gabarit de base
+  const ytExtra = ev.webData.liveFeeds.find((f) => f.kind === "youtube" && f.samples.length > 0);
+  if (ytExtra && !sections.some((s) => s.goodbarberType === "video")) {
+    const vTitle = usedTitles.has("videos") ? "Chaîne vidéo" : "Vidéos";
+    usedTitles.add(foldText(vTitle));
+    sections.push({
+      key: "videos",
+      title: vTitle,
+      goodbarberType: "video",
+      inMainMenu: false,
+      iconHint: "video",
+      rationale: "Chaîne YouTube détectée sur le site : vidéos intégrées directement dans l'application.",
+      liveFeedUrl: ytExtra.url,
+      items: ytExtra.samples.slice(0, 8).map((v) => ({ title: v.title, summary: v.summary, metadata: { url: v.url }, provenance: P("youtube", "Chaîne YouTube (flux RSS)", "extracted_web", ytExtra.url) })),
+    });
+  }
+  const pricedPdf = ev.webData.pdfExtracts.find((p) => p.structuredItems.filter((i) => i.price).length >= 3);
+  if (pricedPdf && !sections.some((s) => s.goodbarberType === "shop") && !sections.some((s) => s.key === "pricing_pdf")) {
+    const pTitle = pickVariant(["Tarifs & carte", "Grille tarifaire", "Nos tarifs"] as const, seed, 81);
+    if (!usedTitles.has(foldText(pTitle))) {
+      usedTitles.add(foldText(pTitle));
+      const pricedItems = pricedPdf.structuredItems.filter((i) => i.price);
+      const md = pricedItems.slice(0, 30).map((i) => `- **${i.title}**${i.price ? ` — ${i.price}` : ""}${i.detail ? ` · ${i.detail}` : ""}`).join("\n");
+      sections.push({
+        key: "pricing_pdf",
+        title: pTitle,
+        goodbarberType: "article",
+        inMainMenu: false,
+        iconHint: "file-text",
+        rationale: `Document tarifaire dédié extrait (${pricedPdf.fileName}) pour consultation rapide sur mobile.`,
+        items: [{
+          title: pricedPdf.fileName.replace(/\.pdf$/i, ""),
+          summary: `${pricedItems.length} tarifs extraits`,
+          bodyMarkdown: md,
+          blocks: [{ kind: "text", text: md }],
+          provenance: P("pdf", `PDF « ${pricedPdf.fileName} »`, "extracted_web", pricedPdf.url),
+        }],
+      });
+    }
+  }
+
+  // Menu épuré (modèle de référence) : au plus 3 rubriques principales dans la Tab Bar (+ Accueil = 4 onglets aérés)
+  let mainTabsCount = 0;
+  for (const s of sections) {
+    if (s.inMainMenu) {
+      if (mainTabsCount < 3) mainTabsCount++;
+      else s.inMainMenu = false;
+    }
+  }
+
+  // La rubrique d'offre principale reste en liste d'articles illustrée (`articles`) pour pouvoir s'afficher
+  // en cartes visuelles sur la Home GoodBarber (GoodBarber refuse un bloc Home `content` sur une `about_page`).
+  const primaryOfferSection = sections.find((s) => s.goodbarberType === "article" && s.key !== "faq" && s.key !== "news" && s.items.length);
+  const keepAsListKeys = new Set<string>(primaryOfferSection ? [primaryOfferSection.key] : []);
+
+  // Rubriques d'informations stables secondaires (ex. FAQ) → pages à blocs plutôt que listes d'articles
+  const layout = opts.pageLayout === false ? { sections, converted: [] as string[] } : consolidateStaticSections(sections, undefined, { keepAsListKeys });
   if (layout.converted.length) {
     sections.splice(0, sections.length, ...layout.sections);
     emit("Mise en page", `${layout.converted.length} rubrique(s) en page à blocs plutôt qu'en liste d'articles : ${layout.converted.join(", ")}`);
   }
 
-  /* ---------- Home ---------- */
-  // Accroche : la méta-description du site parle souvent « du site » (« …sur notre site officiel… ») → inutilisable dans une app
+  /* ---------- Direction artistique & Home personnalisée ---------- */
+  const designPlan = chooseLayoutVariant(ev, category, seed, sections.length);
+  emit("Style & mise en page", designPlan.designSignature);
+  for (const s of sections) {
+    const hint = listLayoutHintForSection(s, designPlan.layoutVariant, seed);
+    if (hint) s.listLayoutHint = hint;
+  }
+
   const siteSentence = firstSentence(ev.webData.description, 90);
-  const webOnly = /\b(site|portail|page|internet|web|cliquez|naviguez|cookies?)\b/i;
-  const tagline = siteSentence && !webOnly.test(siteSentence) ? siteSentence : resolveCopy(profile.heroPromise, af);
-  const homeBlocks: HomeBlock[] = [{ order: 1, kind: "hero", title: appName, subtitle: tagline }];
-  const shortcutTargets = sections.filter((s) => s.inMainMenu && s.goodbarberType !== "about").slice(0, 6);
-  homeBlocks.push({ order: 2, kind: "shortcuts_grid", title: "Accès rapide", subtitle: shortcutTargets.map((s) => s.title).join(" · ") });
-  const primaryOffer = sections.find((s) => s.goodbarberType === "article" && s.key !== "faq" && s.items.length);
-  if (primaryOffer) homeBlocks.push({ order: 3, kind: "content_carousel", title: primaryOffer.title, targetSectionKey: primaryOffer.key });
-  const news = sections.find((s) => s.goodbarberType === "article" && s.key !== primaryOffer?.key && s.key !== "faq" && s.items.length);
-  if (news) homeBlocks.push({ order: 4, kind: "content_carousel", title: news.title, targetSectionKey: news.key });
-  const agenda = sections.find((s) => s.goodbarberType === "event" && s.items.length);
-  if (agenda) homeBlocks.push({ order: 5, kind: "events_preview", title: "À ne pas manquer", targetSectionKey: agenda.key });
-  const shop = sections.find((s) => s.goodbarberType === "shop" && s.items.length);
-  if (shop) homeBlocks.push({ order: 6, kind: "shop_featured", title: "Sélection du moment", targetSectionKey: shop.key });
-  const gallerySec = sections.find((s) => s.goodbarberType === "photo" && s.items.length);
-  if (gallerySec) homeBlocks.push({ order: 7, kind: "gallery_strip", title: gallerySec.title, targetSectionKey: gallerySec.key });
-  const map = sections.find((s) => s.goodbarberType === "map");
-  if (map) homeBlocks.push({ order: 8, kind: "map_preview", title: map.title, targetSectionKey: map.key });
+  const tagline = buildPersonalizedTagline({
+    ev,
+    appName,
+    category,
+    specialty,
+    profile,
+    addressForm: af,
+    seed,
+    siteSentence,
+  });
+  const homeBlocks = buildPersonalizedHomeBlocks({
+    appName,
+    tagline,
+    city: e.city,
+    sections,
+    variant: designPlan.layoutVariant,
+    seed,
+  });
 
   /* ---------- Shadow Personas ---------- */
   const audited = runShadowAudit({ sections, homeBlocks, personas: profile.personas });
@@ -520,7 +647,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
     ? { lat: ev.officialData.establishments.find((x) => x.lat !== undefined)!.lat!, lng: ev.officialData.establishments.find((x) => x.lng !== undefined)!.lng! }
     : e.coordinates;
   const retentionPack: AppBlueprint["retentionPack"] = {
-    suggestedPushes: profile.pushes.map((p) => ({ title: resolveCopy(p.title, af), message: resolveCopy(p.message, af), timingHint: p.timingHint })),
+    suggestedPushes: personalizePushes(profile, ev, appName, specialty, af, seed),
     geofenceZone: coords
       ? { lat: coords.lat, lng: coords.lng, radiusMeters: category === "municipality" ? 2000 : category === "hotel_tourism" ? 500 : 250, welcomeMessage: af === "tu" ? `Tu es près de chez ${appName} : passe nous voir !` : `Vous êtes à deux pas de ${appName} : passez nous voir !` }
       : undefined,
@@ -548,12 +675,15 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
     onlinePresenceLevel: ev.onlinePresenceLevel,
     presenceStrategy,
     goodbarberTarget: {
-      appType: audited.sections.some((s) => s.goodbarberType === "shop" && s.items.length) ? "ecommerce" : profile.appType === "ecommerce" && !audited.sections.some((s) => s.goodbarberType === "shop") ? "content" : profile.appType,
-      starter: profile.starter,
+      appType: audited.sections.some((s) => s.goodbarberType === "shop" && s.items.length) ? "ecommerce" : "content",
+      starter: audited.sections.some((s) => s.goodbarberType === "shop" && s.items.length) ? "ecommerce" : "other_content",
       register,
-      recommendedMenuType: profile.menuType,
-      proposeRequest: buildProposeRequest(appName, profile, ev, audited.sections),
+      recommendedMenuType: designPlan.recommendedMenuType,
+      proposeRequest: buildProposeRequest(appName, profile, ev, audited.sections, specialty.label, designPlan.designSignature),
       dropPagesHint: [],
+      layoutVariant: designPlan.layoutVariant,
+      secondaryFolderName: designPlan.secondaryFolderName,
+      designSignature: designPlan.designSignature,
     },
     brandDna: {
       palette,
@@ -595,19 +725,30 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   return bp;
 }
 
-function buildProposeRequest(appName: string, profile: BusinessProfile, ev: DiscoveryEvidence, sections: BlueprintSection[]): string {
+function buildProposeRequest(
+  appName: string,
+  profile: BusinessProfile,
+  ev: DiscoveryEvidence,
+  sections: BlueprintSection[],
+  specialtyLabel?: string,
+  designSignature?: string,
+): string {
   const e = ev.entity;
   return [
-    `Une application pour « ${appName} »${e.city ? ` à ${e.city}` : ""} : ${profile.label.toLowerCase()}${e.nafLabel ? ` (${e.nafLabel})` : ""}.`,
+    `Une application pour « ${appName} »${e.city ? ` à ${e.city}` : ""} : ${specialtyLabel ?? profile.label.toLowerCase()}${e.nafLabel ? ` (${e.nafLabel})` : ""}.`,
     ev.webData.description ? `Présentation : ${firstSentence(ev.webData.description, 200)}` : "",
     `Rubriques souhaitées : ${sections.map((s) => s.title).join(", ")}.`,
     `Ton : ${describeTone(ev.toneOfVoice)}.`,
+    designSignature ? `Ambiance : ${designSignature}.` : "",
   ].filter(Boolean).join(" ").slice(0, 3900);
 }
 
 /* ---------------- Enrichissement LLM (optionnel, structuré, sourcé) ---------------- */
 const EnrichSchema = z.object({
-  tagline: z.string().describe("Accroche Home, 90 caractères max, dans le ton de la marque"),
+  tagline: z.string().describe("Accroche Home, 90 caractères max, unique et dans le ton de la marque"),
+  sectionRenames: z.array(z.object({ key: z.string(), title: z.string() })).describe("Titres de rubriques courts (24 caractères max), idiomatiques et propres à cette structure"),
+  homeBlockTitles: z.array(z.object({ order: z.number(), title: z.string() })).describe("Titres personnalisés des blocs Home (sauf hero order 1)"),
+  secondaryFolderName: z.string().optional().describe("Nom court (20 caractères max) du dossier regroupant les rubriques secondaires"),
   sectionIntros: z.array(z.object({ key: z.string(), intro: z.string() })).describe("Une phrase d'introduction par rubrique (clé existante)"),
   praisedStrengths: z.array(z.string()).describe("3 à 5 points forts réellement présents dans les sources, sinon vide"),
   extraFaq: z.array(z.object({ question: z.string(), answer: z.string(), sourceIndex: z.number().describe("Index de la source utilisée (0..n-1)") })).describe("Questions utiles dont la réponse est dans les sources fournies uniquement"),
@@ -624,8 +765,9 @@ async function llmEnrich(bp: AppBlueprint, ev: DiscoveryEvidence, emit: Emit): P
   for (const p of ev.webData.pdfExtracts.slice(0, 2)) sources.push({ label: `PDF « ${p.fileName} »`, url: p.url, text: p.textExcerpt.slice(0, 1500) });
 
   const system = [
-    "Tu es le rédacteur mobile d'un générateur d'applications GoodBarber.",
+    "Tu es le directeur éditorial et UX mobile d'un générateur d'applications GoodBarber.",
     "Règles absolues : n'invente JAMAIS d'horaires, de téléphones, d'adresses, de prix, de dates ou de noms d'élus. N'utilise que les sources fournies.",
+    "Évite les formulations génériques de template : personnalise les titres de rubriques (24 car. max, uniques), les titres de blocs Home et l'accroche selon la vraie personnalité de cette structure.",
     `Ton de marque : ${describeTone(ev.toneOfVoice)}. ${ev.toneOfVoice.addressForm === "tu" ? "Tutoie." : "Vouvoie."} Emojis : ${ev.toneOfVoice.emojiUsage}.`,
     "Écris en français, phrases courtes adaptées au mobile.",
   ].join("\n");
@@ -633,7 +775,9 @@ async function llmEnrich(bp: AppBlueprint, ev: DiscoveryEvidence, emit: Emit): P
     app: bp.appName,
     activite: bp.businessLabel,
     ville: ev.entity.city,
+    variante: bp.goodbarberTarget.layoutVariant,
     rubriques: bp.sections.map((s) => ({ key: s.key, title: s.title, type: s.goodbarberType })),
+    blocsHome: bp.homeBlocks.map((b) => ({ order: b.order, kind: b.kind, title: b.title })),
     sources: sources.map((s, i) => ({ index: i, label: s.label, text: s.text })),
   });
   const res = await llmStructured({ schema: EnrichSchema, system, user, effort: "low", maxTokens: 6000 });
@@ -642,7 +786,15 @@ async function llmEnrich(bp: AppBlueprint, ev: DiscoveryEvidence, emit: Emit): P
     return bp;
   }
   const d = res.data;
+  const seenRenames = new Set<string>();
   const sections = bp.sections.map((s) => {
+    const rawRename = d.sectionRenames.find((x) => x.key === s.key)?.title?.replace(/\s+/g, " ").trim();
+    let title = s.title;
+    if (rawRename && rawRename.length >= 3 && rawRename.length <= 26 && !seenRenames.has(foldText(rawRename))) {
+      title = rawRename;
+    }
+    seenRenames.add(foldText(title));
+
     const intro = d.sectionIntros.find((x) => x.key === s.key)?.intro;
     if (s.key === "faq" && d.extraFaq.length) {
       const extra = d.extraFaq
@@ -664,19 +816,31 @@ async function llmEnrich(bp: AppBlueprint, ev: DiscoveryEvidence, emit: Emit): P
             provenance: P("ai", `Reformulé par l'IA depuis : ${sources[f.sourceIndex].label}`, "inferred_ai" as const, sources[f.sourceIndex].url),
           };
         });
-      return { ...s, items: [...s.items, ...extra].slice(0, 12), rationale: intro ? `${s.rationale} — ${intro}` : s.rationale };
+      return { ...s, title, items: [...s.items, ...extra].slice(0, 12), rationale: intro ? `${s.rationale} — ${intro}` : s.rationale };
     }
-    return intro ? { ...s, rationale: `${s.rationale}`, items: s.items, intro } : s;
+    return intro ? { ...s, title, rationale: `${s.rationale}`, items: s.items, intro } : { ...s, title };
+  });
+  const nextTagline = d.tagline.slice(0, 110) || bp.tagline;
+  const folder = d.secondaryFolderName?.trim();
+  const nextSections = sections.map((s) => {
+    const { intro, ...rest } = s as BlueprintSection & { intro?: string };
+    if (intro && rest.items[0] && !rest.items[0].summary) rest.items[0] = { ...rest.items[0], summary: intro };
+    return rest;
   });
   const updated: AppBlueprint = {
     ...bp,
-    tagline: d.tagline.slice(0, 110) || bp.tagline,
-    sections: sections.map((s) => {
-      const { intro, ...rest } = s as BlueprintSection & { intro?: string };
-      if (intro && rest.items[0] && !rest.items[0].summary) rest.items[0] = { ...rest.items[0], summary: intro };
-      return rest;
+    tagline: nextTagline,
+    sections: nextSections,
+    goodbarberTarget: {
+      ...bp.goodbarberTarget,
+      secondaryFolderName: folder && folder.length >= 3 && folder.length <= 24 ? folder : bp.goodbarberTarget.secondaryFolderName,
+      proposeRequest: buildProposeRequest(bp.appName, getProfile(bp.businessCategory as never), ev, nextSections, undefined, bp.goodbarberTarget.designSignature),
+    },
+    homeBlocks: bp.homeBlocks.map((b) => {
+      if (b.kind === "hero") return { ...b, subtitle: nextTagline };
+      const customTitle = d.homeBlockTitles.find((x) => x.order === b.order)?.title?.trim();
+      return customTitle && customTitle.length >= 3 && customTitle.length <= 36 ? { ...b, title: customTitle } : b;
     }),
-    homeBlocks: bp.homeBlocks.map((b) => (b.kind === "hero" ? { ...b, subtitle: d.tagline.slice(0, 110) || b.subtitle } : b)),
     retentionPack: { ...bp.retentionPack, suggestedPushes: d.pushes.length ? d.pushes.slice(0, 3) : bp.retentionPack.suggestedPushes },
     synthesisMode: "llm",
   };

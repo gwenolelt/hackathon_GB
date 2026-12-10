@@ -260,20 +260,27 @@ export async function refreshTokens(sid: string): Promise<TokenSet | undefined> 
   }
 }
 
-/** Token valide (rafraîchi si expiré dans moins de 60 s). */
+/** Token valide (rafraîchi si expiré dans moins de 60 s ; session purgée si le refresh_token est expiré/inconnu). */
 export async function getValidAccessToken(sid?: string): Promise<string | undefined> {
   if (!sid) return undefined;
   const session = await readSession(sid);
   if (!session.tokens) return undefined;
   if (session.tokens.expires_at && session.tokens.expires_at - Date.now() < 60_000) {
-    return (await refreshTokens(sid))?.access_token;
+    const refreshed = await refreshTokens(sid);
+    if (!refreshed) {
+      await clearSession(sid);
+      return undefined;
+    }
+    return refreshed.access_token;
   }
   return session.tokens.access_token;
 }
 
 export async function connectionStatus(sid?: string): Promise<{ connected: boolean; connectedAt?: string; expiresAt?: number }> {
+  const token = await getValidAccessToken(sid);
+  if (!token) return { connected: false };
   const session = await readSession(sid);
-  return { connected: Boolean(session.tokens?.access_token), connectedAt: session.connectedAt, expiresAt: session.tokens?.expires_at };
+  return { connected: true, connectedAt: session.connectedAt, expiresAt: session.tokens?.expires_at };
 }
 
 export async function revoke(sid?: string): Promise<void> {
