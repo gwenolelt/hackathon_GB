@@ -115,7 +115,11 @@ export async function curateAssets(images: CrawledImage[], extra: Array<{ url: s
     if (!unique.has(publicUrl)) unique.set(publicUrl, { ...img, url: publicUrl });
   }
   const all = [...unique.values()];
-  const brandIcons = all.filter((i) => i.context === "logo" || i.context === "manifest_icon" || i.context === "icon").slice(0, 4);
+  // Les vrais logos d'abord : les favicons 16/32 px sont listés avant dans le HTML et évinceraient le logo de la shortlist
+  const brandIcons = all
+    .filter((i) => i.context === "logo" || i.context === "manifest_icon" || i.context === "icon")
+    .sort((a, b) => Number(b.context === "logo") - Number(a.context === "logo"))
+    .slice(0, 5);
   const photos = all.filter((i) => i.context !== "logo" && i.context !== "manifest_icon" && i.context !== "icon");
   const rankPhoto = { og: 0, jsonld: 0, hero: 1, content: 2 } as const;
   photos.sort((a, b) => (rankPhoto[a.context as keyof typeof rankPhoto] ?? 3) - (rankPhoto[b.context as keyof typeof rankPhoto] ?? 3));
@@ -134,6 +138,7 @@ export async function curateAssets(images: CrawledImage[], extra: Array<{ url: s
   const shortlist = [...brandIcons, ...[...byPage, ...remainingPhotos].slice(0, 20)];
   const probed = await mapWithConcurrency(shortlist, 5, async (img) => ({ img, p: await probe(img.url) }));
   const out: CandidateAsset[] = [];
+  let logoSeen = 0;
   for (const { img, p } of probed) {
     if (!p.ok) continue;
     const width = p.width || img.width || 0;
@@ -141,7 +146,9 @@ export async function curateAssets(images: CrawledImage[], extra: Array<{ url: s
     const ratio = width && height ? width / height : 1;
     const provenance: Provenance = { sourceType: "website", sourceUrl: img.pageUrl, sourceLabel: "Site officiel", confidence: "extracted_web", extractedAt: nowIso() };
     let role: CandidateAsset["roleHint"];
-    if (img.context === "logo") role = "logo";
+    // Un « logo » est compact : une bannière large ou une photo (« …-sanslogo.jpg ») n'en est pas un
+    const logoShaped = ratio <= 4.5 && width <= 900 && !(/\.(jpe?g|webp)(\?|$)/i.test(img.url) && !/(^|[/_-])logo/i.test(img.url.split("/").pop() ?? ""));
+    if (img.context === "logo" && logoShaped) role = "logo";
     else if (img.context === "manifest_icon" || img.context === "icon") role = "app_icon";
     else if (ratio > 1.5 && width >= 900) role = "hero_banner";
     else if (img.context === "og") role = width >= 600 ? "hero_banner" : "section_cover";
@@ -154,6 +161,8 @@ export async function curateAssets(images: CrawledImage[], extra: Array<{ url: s
 
     let score = 0.5;
     score += Math.min(width, 2000) / 4000;
+    // Logos : l'ordre d'apparition dans la page (en-tête d'abord) prime sur la taille
+    if (role === "logo") score = 0.95 - Math.min(logoSeen++, 8) * 0.05;
     if (role === "hero_banner") score += 0.2;
     // og:image = souvent une « carte de partage » graphique (logo + texte) : une vraie photo de contenu passe devant
     if (img.context === "og") score -= 0.25;

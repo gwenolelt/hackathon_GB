@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppBlueprintSchema, type AppBlueprint } from "@/schemas/blueprint";
 import { buildAccessiblePalette, paletteFromSeed } from "@/lib/discovery/wcag-palette";
-import { chunkChanges, compileBlueprint, DryRunCaller, mdToHtml, toRfc3339 } from "@/lib/goodbarber/compiler";
+import { chunkChanges, compileBlueprint, DryRunCaller, findSectionForPage, centerLogoChanges, heroButtonChanges, mdToHtml, toRfc3339 } from "@/lib/goodbarber/compiler";
 import { extractDraftSecret, extractLooks } from "@/lib/goodbarber/mcp-parsing";
 
 const prov = (confidence: "verified_official" | "extracted_web" | "inferred_ai" = "verified_official") => ({ sourceType: "sirene", sourceLabel: "SIRENE", confidence, extractedAt: "2026-12-10T10:00:00Z" });
@@ -222,5 +222,49 @@ describe("OAuth GoodBarber : client oublié par le serveur", () => {
     expect(isUnknownClientError(401, '{"error": "invalid_client"}')).toBe(true);
     expect(isUnknownClientError(400, '{"error": "invalid_target", "error_description": "The resource parameter is required."}')).toBe(false);
     expect(isUnknownClientError(302, "")).toBe(false);
+  });
+});
+
+describe("findSectionForPage — rubrique renommée dans le menu", () => {
+  const secs = [{ id: 79741005, name: "Accès", categoryIds: [1], categories: [] }] as unknown as Parameters<typeof findSectionForPage>[0];
+  it("retrouve la carte par l'ID de page même si « Accès & plan » est devenu « Accès »", () => {
+    expect(findSectionForPage(secs, "79741005", "Accès & plan", "map")?.id).toBe(79741005);
+  });
+  it("retrouve par le libellé court quand l'ID de page est inconnu", () => {
+    expect(findSectionForPage(secs, "Accès & plan", "Accès & plan", "map")?.id).toBe(79741005);
+  });
+  it("ne devine rien quand rien ne correspond", () => {
+    expect(findSectionForPage(secs, undefined, "Galerie", "photo")).toBeUndefined();
+  });
+});
+
+describe("heroButtonChanges — bouton du Hero aux couleurs de marque", () => {
+  const tk = { fill: "#F6E300", onFill: "#252B6A" };
+  it("remplit le bouton (fond/contour = marque, texte = onFill) et passe en style plein", () => {
+    const colors = heroButtonChanges(
+      [
+        { item: "action_button.text", detail: "color", label: "Button text color", value: "#FFFFFF" },
+        { item: "action_button.border", detail: "color", label: "Button border color", value: "#FFFFFF" },
+        { item: "link_title", detail: "color", label: "Title color", value: "#FFFFFF" },
+      ],
+      "colors",
+      tk,
+    );
+    expect(colors.map((c) => [c.item, c.value])).toEqual([["action_button.text", "#252B6A"], ["action_button.border", "#F6E300"]]);
+    const style = heroButtonChanges([{ item: "action_button.style", label: "Button style", value: "Outline", allowed: { type: "enum", values: ["Outline", "Filled"] } }], "style", tk);
+    expect(style[0]?.value).toBe("Filled");
+  });
+});
+
+describe("centerLogoChanges", () => {
+  it("passe l'alignement du logo en centre et ignore le reste", () => {
+    const ch = centerLogoChanges(
+      [
+        { role: "alignment", item: "logo.alignment", label: "Logo alignment", value: "Left", allowed: { type: "enum", values: ["Left", "Center"] } },
+        { item: "title.size", label: "Title size", value: 20 },
+      ],
+      "style",
+    );
+    expect(ch).toEqual([{ intent: "style", role: "alignment", item: "logo.alignment", value: "Center" }]);
   });
 });

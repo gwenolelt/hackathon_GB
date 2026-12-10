@@ -427,11 +427,12 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
         base.formFields = profile.formFields;
         const ph = bestPhone(ev);
         const mail = bestEmail(ev);
-        const fieldsList = profile.formFields.map((f) => `- **${f.label}**${f.required ? " (obligatoire)" : ""}`).join("\n");
+        const hours = bestHours(ev);
         const directLine = [
           ph ? `- **Téléphone** : [${ph.value}](tel:${ph.value.replace(/\s+/g, "")})` : undefined,
           mail ? `- **Courriel** : [${mail}](mailto:${mail})` : undefined,
           e.address ? `- **Adresse** : ${e.address}` : undefined,
+          ...(hours ? [`- **Horaires** : ${hours.lines.slice(0, 7).join(" · ")}`] : []),
         ]
           .filter(Boolean)
           .join("\n");
@@ -439,8 +440,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
         const formMd = [
           `## ${formHeading} — ${appName}`,
           ev.webData.description ? ev.webData.description : undefined,
-          `### Éléments à préciser\n${fieldsList}`,
-          directLine ? `### Contact direct\n${directLine}` : undefined,
+          directLine ? `### Nous joindre\n${directLine}` : undefined,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -448,22 +448,22 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
           ? pickVariant(
               [
                 `Besoin d'une réponse rapide ? Appelez ${appName} au ${ph.value}.`,
-                `Ligne directe ${appName} : ${ph.value} — ou utilisez le formulaire ci-dessous.`,
+                `Ligne directe ${appName} : ${ph.value}.`,
               ] as const,
               seed,
               70,
             )
-          : `Précisez votre besoin${e.city ? ` (${e.city})` : ""} pour l'équipe de ${appName}.`;
+          : `L'équipe de ${appName}${e.city ? ` à ${e.city}` : ""} est à votre écoute.`;
         base.items = [
           {
             title: formHeading,
-            summary: af === "tu" ? `Écris à ${appName}, réponse rapide garantie.` : `Adressez votre demande à ${appName}.`,
+            summary: af === "tu" ? `Toutes les façons de joindre ${appName}.` : `Toutes les façons de joindre ${appName}.`,
             bodyMarkdown: formMd,
             blocks: [
               { kind: "quote", text: formQuote },
               { kind: "text", text: formMd },
             ],
-            provenance: ph?.prov ?? AI("Formulaire métier proposé — à valider"),
+            provenance: ph?.prov ?? hours?.prov ?? AI("Coordonnées issues du dossier — à valider"),
           },
         ];
         break;
@@ -693,6 +693,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
       logoProvenance,
       iconUrl,
       heroImageUrl: hero?.url ?? (territorial ? ev.communityData.wikipediaImage : undefined),
+      heroCta: ev.webData.bookingLink,
       heroProvenance: hero?.provenance ?? (territorial && ev.communityData.wikipediaImage ? P("wikipedia", "Wikimedia Commons", "extracted_community", ev.communityData.wikipediaUrl) : undefined),
       galleryUrls: gallery.map((g) => g.url),
       monogramText: initials,

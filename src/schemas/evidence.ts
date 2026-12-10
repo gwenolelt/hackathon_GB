@@ -91,6 +91,7 @@ export const DiscoveryEvidenceSchema = z.object({
     officialUrl: z.string().optional(),
     officialUrlProvenance: ProvenanceSchema.optional(),
     socialLinks: z.record(z.string(), z.string()),
+    bookingLink: z.object({ url: z.string(), label: z.string(), siteText: z.string() }).optional(),
     pagesSummary: z.array(z.object({ url: z.string(), title: z.string(), role: z.string(), textExcerpt: z.string(), sections: z.array(z.object({ heading: z.string().optional(), level: z.number(), text: z.string() })).optional() })),
     schemaOrgObjects: z.array(z.unknown()),
     liveFeeds: z.array(LiveFeedSchema),

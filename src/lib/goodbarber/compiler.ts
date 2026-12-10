@@ -53,12 +53,71 @@ export interface CompileOptions {
 
 
 
-/** Type de page GoodBarber (myapp_add) pour chaque type de rubrique du Blueprint. */
+/**
+ * Type de page GoodBarber (myapp_add) pour chaque type de rubrique du Blueprint.
+ * Le MCP v2 ne sait pas créer de CHAMPS de formulaire (seulement des blocs de corps) : une page « form » resterait vide
+ * (« Vous n'avez pas encore de champs »). La rubrique Contact est donc une page À propos à blocs (adresse, téléphone, horaires, e-mail).
+ */
 export function pageTypeFor(t: BlueprintSection["goodbarberType"]): string | undefined {
-  return ({ article: "articles", map: "map", event: "events", photo: "photo_galleries", video: "videos", about: "about_page", form: "form", custom_code: "custom_code", shop: undefined } as const)[t];
+  return ({ article: "articles", map: "map", event: "events", photo: "photo_galleries", video: "videos", about: "about_page", form: "about_page", custom_code: "custom_code", shop: undefined } as const)[t];
 }
 
 /** Section de contenu CMS correspondante (content_get / content_add). */
+/**
+ * Retrouve la section de contenu GoodBarber d'une rubrique créée : 1) par l'ID de la page (la section partage l'ID de sa page),
+ * 2) par le titre, 3) par le libellé court d'onglet. La phase « structure » renomme l'entrée de menu
+ * (« Accès & plan » → « Accès ») et GoodBarber répercute ce nom : sans ce repli, la carte restait vide.
+ */
+export function findSectionForPage(secs: SectionRef[], pageRef: string | number | undefined, title: string, goodbarberType: BlueprintSection["goodbarberType"]): SectionRef | undefined {
+  const pageId = String(pageRef ?? "");
+  const short = shortTabLabel(title, goodbarberType);
+  return (
+    (/^\d+$/.test(pageId) ? secs.find((x) => String(x.id) === pageId) : undefined) ??
+    secs.find((x) => normalizeLabel(x.name) === normalizeLabel(title)) ??
+    secs.find((x) => normalizeLabel(x.name) === normalizeLabel(short)) ??
+    secs.find((x) => normalizeLabel(x.name).includes(normalizeLabel(title)))
+  );
+}
+
+/**
+ * Changements à appliquer au bouton d'action du Hero à partir des adresses LUES (jamais devinées) :
+ * fond/contour à la couleur de marque, texte à contraste garanti, et style « plein » plutôt que « contour ».
+ */
+export function heroButtonChanges(addrs: ChangeAddress[], intent: "colors" | "style", tk: { fill: string; onFill: string }): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const a of addrs) {
+    const name = `${a.item ?? ""} ${a.detail ?? ""} ${a.label ?? ""}`;
+    if (!/button|bouton|cta/i.test(name)) continue;
+    let value: unknown;
+    if (intent === "colors") {
+      if (/text|label|title|icon|texte/i.test(name)) value = tk.onFill;
+      else if (/background|fill|border|outline|stroke|color|fond|contour/i.test(name)) value = tk.fill;
+    } else {
+      const values = (a.allowed as { values?: unknown[] } | undefined)?.values;
+      if (Array.isArray(values)) {
+        value = values.find((v) => typeof v === "string" && /fill|solid|plain|plein|full|background/i.test(v) && !/outline|border|ghost|transparent|none|contour/i.test(v));
+      } else if (typeof a.value === "boolean" && /outline|border|ghost|transparent|contour/i.test(name)) value = false;
+    }
+    if (value === undefined || JSON.stringify(a.value ?? null).toUpperCase() === JSON.stringify(value).toUpperCase()) continue;
+    out.push({ intent, ...(a.role ? { role: a.role } : {}), ...(a.item ? { item: a.item } : {}), ...(a.detail ? { detail: a.detail } : {}), value });
+  }
+  return out;
+}
+
+/** Réglages d'alignement de l'en-tête (logo/titre) à passer au centre, à partir des adresses LUES. */
+export function centerLogoChanges(addrs: ChangeAddress[], intent: string): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const a of addrs) {
+    const name = `${a.role ?? ""} ${a.item ?? ""} ${a.detail ?? ""} ${a.label ?? ""}`;
+    if (!/align|position|placement/i.test(name) || !/logo|title|titre|header|en-?t[êe]te/i.test(name)) continue;
+    const values = (a.allowed as { values?: unknown[] } | undefined)?.values;
+    const center = Array.isArray(values) ? values.find((v) => typeof v === "string" && /^(center|centre|centered|middle)$/i.test(v)) : undefined;
+    if (center === undefined || String(a.value ?? "").toLowerCase() === String(center).toLowerCase()) continue;
+    out.push({ intent, ...(a.role ? { role: a.role } : {}), ...(a.item ? { item: a.item } : {}), ...(a.detail ? { detail: a.detail } : {}), value: center });
+  }
+  return out;
+}
+
 export function contentTypeFor(t: BlueprintSection["goodbarberType"]): "article" | "event" | "map" | "photo" | "video" | undefined {
   return ({ article: "article", map: "map", event: "event", photo: "photo", video: "video" } as Record<string, "article" | "event" | "map" | "photo" | "video">)[t];
 }
@@ -586,20 +645,38 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       });
     }
   }
-  // En-tête : encre & typographie du site sur fond clair (aucune teinte résiduelle du template)
+  // En-tête : encre & typographie du site (aucune teinte résiduelle du template)
+  const brandHeader = tk.usesRawBrand && bp.brandDna.palette.mode !== "dark";
   await restyle("design", { scope: "app", part: "header" }, "colors", {
-    title: tk.ink,
-    description: tk.muted,
-    "header.background": bp.brandDna.palette.mode === "dark" ? tk.background : tk.surface,
-    "back_button.icon": tk.ink,
-    "header.button_icon": tk.ink,
-    "menu_button.icon": tk.ink,
+    // Bandeau aux couleurs de la marque quand la couleur du site est reprise telle quelle (jaune Corsica Ferries…),
+    // avec un texte/des icônes à contraste AA garanti (`onFill`) ; sinon en-tête neutre.
+    title: brandHeader ? tk.onFill : tk.ink,
+    description: brandHeader ? tk.onFill : tk.muted,
+    "header.background": brandHeader ? tk.fill : bp.brandDna.palette.mode === "dark" ? tk.background : tk.surface,
+    "back_button.icon": brandHeader ? tk.onFill : tk.ink,
+    "header.button_icon": brandHeader ? tk.onFill : tk.ink,
+    "menu_button.icon": brandHeader ? tk.onFill : tk.ink,
   });
   if (resolvedHeading) {
     await restyle("design", { scope: "app", part: "header" }, "fonts", {
       "title|family": `${resolvedHeading}:700`,
       ...(resolvedBody ? { "description|family": resolvedBody } : {}),
     });
+  }
+
+  // Logo centré dans l'en-tête : réglage d'alignement LU (jamais deviné), valeur « centre » parmi les valeurs autorisées
+  if (!isDraft) {
+    let centered = 0;
+    for (const intent of ["style", "layout"] as const) {
+      const read = await safeMcpCall("design", "myapp_get_app", { ...target, target: { scope: "app", part: "header" }, intent });
+      const changes = read ? centerLogoChanges(extractAddresses(read, intent), intent) : [];
+      if (changes.length) {
+        const r = await safeMcpCall("design", "myapp_change", { ...target, target: { scope: "app", part: "header" }, changes });
+        if (r) centered += changes.length;
+      }
+    }
+    counts.designChanges += centered;
+    if (!centered && bp.brandDna.logoUrl) warn("design", "Alignement du logo : aucun réglage d'alignement d'en-tête reconnu (logo laissé à gauche).");
   }
 
   // 4c-bis. Titre affiché dans la barre d'en-tête (part: "header", distinct de app.name)
@@ -1054,13 +1131,23 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
         if (r) counts.designChanges++;
       }
       // Le lien avant les textes : l'élément est nommé d'après son titre (« link:Start here »)
-      if (firstSection) {
+      // Bouton d'action : la page de réservation du site (lien lu sur le site officiel) ; à défaut, la première rubrique
+      const cta = bp.brandDna.heroCta;
+      let ctaApplied = false;
+      if (cta) {
+        const r = await safeMcpCall("structure", "myapp_change", { ...target, target: heroTarget, changes: [{ intent: "link", item: "link", value: { url: cta.url } }] });
+        if (r) {
+          counts.designChanges++;
+          ctaApplied = true;
+        } else warn("structure", `Bouton du Hero : lien vers ${cta.url} refusé, retour à la première rubrique.`);
+      }
+      if (firstSection && !ctaApplied) {
         const r = await safeMcpCall("structure", "myapp_change", { ...target, target: heroTarget, changes: [{ intent: "link", item: "link", value: { page: pageRefBySection.get(firstSection.key) } }] });
         if (r) counts.designChanges++;
       }
       const linkRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: heroTarget, intent: "texts" });
       const addrs = linkRead ? extractAddresses(linkRead, "texts") : [];
-      const wantedTexts: Record<string, string | undefined> = { "link.title": bp.appName, "link.description": bp.tagline, "link.button_title": firstSection?.title };
+      const wantedTexts: Record<string, string | undefined> = { "link.title": bp.appName, "link.description": bp.tagline, "link.button_title": ctaApplied ? cta?.label : firstSection?.title };
       const textChanges = addrs
         .filter((a) => a.item && wantedTexts[a.item])
         .map((a) => ({ intent: "texts", item: a.item, value: fitText(wantedTexts[a.item!]!, (a.allowed as { max_length?: number } | undefined)?.max_length ?? 40) }));
@@ -1083,6 +1170,19 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       "action_button.background": tk.fill,
       "pager.current": tk.fill,
     });
+    // Bouton d'action du Hero : adresses lues dynamiquement (les noms varient selon le gabarit) — rempli à la couleur de marque
+    for (const intent of ["colors", "style"] as const) {
+      const read = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: heroId, part: "block" }, intent });
+      const heroAddrs = read ? extractAddresses(read, intent) : [];
+      const heroChanges = heroButtonChanges(heroAddrs, intent, tk);
+      if (!heroChanges.length && heroAddrs.some((a) => /button|bouton|cta/i.test(`${a.item ?? ""} ${a.label}`)) === false && intent === "colors") {
+        warn("structure", `Hero : aucun réglage de bouton reconnu (${heroAddrs.slice(0, 12).map((a) => `${a.item ?? "?"}${a.detail ? `|${a.detail}` : ""}`).join(", ") || "aucune adresse lue"}).`);
+      }
+      if (heroChanges.length) {
+        const r = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: heroId, part: "block" }, changes: heroChanges });
+        if (r) counts.designChanges += heroChanges.length;
+      }
+    }
     if (resolvedHeading) {
       await restyle("structure", { scope: "home_block", item: heroId, part: "block" }, "fonts", {
         "link_title|family": `${resolvedHeading}:700`,
@@ -1227,7 +1327,7 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       const items = s.items.slice(0, ctype === "map" || ctype === "photo" ? Math.max(maxItems, 20) : maxItems);
       if (ctype && items.length) {
         const secs = await readSections(ctype);
-        const sec = secs.find((x) => normalizeLabel(x.name) === normalizeLabel(s.title)) ?? secs.find((x) => normalizeLabel(x.name).includes(normalizeLabel(s.title)));
+        const sec = findSectionForPage(secs, pageRefBySection.get(s.key), s.title, s.goodbarberType);
         if (!sec) {
           warn("content", `Section « ${s.title} » introuvable via content_get : contenus non injectés (aucun ID deviné).`);
           continue;
@@ -1372,7 +1472,6 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
           const r = await safeMcpCall("content", "content_add", { ...target, type: "page", content_id: Number(pageId), blocks: batch });
           if (r) counts.contentItems++;
         }
-        if (s.goodbarberType === "form" && s.formFields?.length) warn("content", `Formulaire « ${s.title} » : champs métier suggérés (${s.formFields.map((f) => f.label).join(", ")}) à vérifier dans le back-office.`);
       } else if (s.goodbarberType === "shop" && items.length) {
         if (!isShopApp) continue;
         if (!has("catalog_add")) {

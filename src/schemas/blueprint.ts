@@ -168,6 +168,8 @@ export const AppBlueprintSchema = z.object({
     logoProvenance: ProvenanceSchema.optional(),
     iconUrl: z.string().optional(),
     heroImageUrl: z.string().optional(),
+    /** Bouton d'action du Hero (page de réservation du site) : lien lu sur le site officiel, jamais inventé. */
+    heroCta: z.object({ url: z.string(), label: z.string(), siteText: z.string().optional() }).optional(),
     heroProvenance: ProvenanceSchema.optional(),
     galleryUrls: z.array(z.string()).default([]),
     monogramText: z.string(),

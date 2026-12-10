@@ -8,6 +8,7 @@ import { absoluteUrl, fetchJson, fetchText } from "@/lib/http";
 import type { LiveFeed } from "@/schemas/evidence";
 import { normalizeHex } from "./wcag-palette";
 import { NON_BRAND_SELECTOR } from "./brand-color";
+import { pickBookingLink, type BookingLink } from "./booking-link";
 import { classifyHost } from "./web-search";
 import { extractMainContent, removeSharedBoilerplate, renderText, sectionsByHeading, type ContentBlock, type ContentSection } from "./content-extractor";
 
@@ -33,6 +34,8 @@ export interface CrawlResult {
   socialLinks: Record<string, string>;
   pages: Array<{ url: string; title: string; role: string; textExcerpt: string; sections?: ContentSection[] }>;
   images: CrawledImage[];
+  /** Lien « Réserver » / « Prendre RDV » de la page d'accueil, lu tel quel. */
+  bookingLink?: BookingLink;
   cssColors: string[];
   cssColorScores: Array<{ color: string; score: number }>;
   cssVarColors: string[];
@@ -316,10 +319,19 @@ function extractImages($: cheerio.CheerioAPI, pageUrl: string, isHome: boolean):
     const inHeader = $el.closest("header, .header, #header, nav, .navbar, .site-header").length > 0;
     const inLogoBox = $el.closest(".logo, .logo-wrapper, .navbar-brand, .footer-logo, .site-branding").length > 0;
     if (/viessmann|okofen|daikin|atlantic|frisquet|de-?dietrich|mitsubishi|legrand|schneider|hager|grohe|hansgrohe|geberit|apave|qualibat|rge/i.test(uLow) && !inHeader && !inLogoBox) return;
+    // « corsica-ferries.fr » héberge ses images sur « corsicaferries.com » : on compare sans tirets ni espaces,
+    // et l'attribut alt (« Corsica Ferries ») compte comme preuve que le visuel est celui de la marque.
+    const flat = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const brandFlat = flat(hostBrand);
+    const mentionsBrand = brandFlat.length > 2 && (flat(uLow.replace(/^[a-z]+:\/\/[^/]+/, "")).includes(brandFlat) || flat($el.attr("alt") ?? "").includes(brandFlat));
     if (/logo/.test(uLow) && !inHeader && !inLogoBox) {
-      if (!hostBrand || !uLow.includes(hostBrand)) return;
+      if (!mentionsBrand) return;
     }
-    const isLogo = inHeader || inLogoBox || (/logo|brand|marque/.test(signature) && hostBrand.length > 2 && uLow.includes(hostBrand));
+    // Logo d'une autre marque (sous-marque, partenaire) : jamais le logo de l'entité
+    if (/logo/.test(uLow) && !mentionsBrand && !inLogoBox) return;
+    // Dans un en-tête, seules les images « logo » ou les toutes premières comptent : les vignettes photo d'un méga-menu ne sont pas des logos
+    const looksLikePhoto = /\.(jpe?g|webp)(\?|$)/.test(uLow) && !/logo/.test(uLow);
+    const isLogo = !looksLikePhoto && (inLogoBox || (inHeader && (/logo|brand|marque/.test(signature) || i < 3)) || (/logo|brand|marque/.test(signature) && mentionsBrand));
     out.push({
       url: u,
       width: Number($el.attr("width")) || undefined,
@@ -496,6 +508,12 @@ export async function crawlSite(startUrl: string, opts: { maxPages?: number } = 
     const c = classifyHost(href);
     if (c.kind === "social" && !result.socialLinks[c.network]) result.socialLinks[c.network] = href;
   });
+
+  // Lien d'action principal (Réserver…) : seulement depuis la page d'accueil
+  {
+    const anchors = $("a[href]").toArray().map((el) => ({ href: $(el).attr("href") ?? "", text: $(el).text() }));
+    result.bookingLink = pickBookingLink(anchors, base);
+  }
 
   // Contacts visibles
   const tel = $('a[href^="tel:"]').first().attr("href");
