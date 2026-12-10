@@ -14,7 +14,8 @@ import { crawlSite, type CrawlResult } from "./web-crawler";
 import { extractPdf, type PdfExtract } from "./pdf-extractor";
 import { fetchNearbyPois, fetchOpenAgendaEvents, fetchOsmPlace, fetchWikidataPlaces, fetchWikipediaSummary, type HeritagePlace, type LocalEvent, type OsmPlace, type Poi, type WikiSummary } from "./local-context";
 import { extractBrandSignals } from "./vision-brand";
-import { curateAssets } from "./asset-curator";
+import { BADGE_OR_PARTNER_LOGO, curateAssets } from "./asset-curator";
+import { logoColorsFromUrl } from "./brand-color";
 import { analyzeTone } from "./tone-of-voice";
 
 type Emit = (e: DiscoveryEvent) => void;
@@ -206,7 +207,15 @@ export async function runDiscovery(runId: string, inputEntity: EntityCandidate, 
 
   /* ---------------- Cercle 5 : Brand DNA, assets, ton ---------------- */
   emit({ type: "stage", stage: "visual", status: "running", label: "Analyse visuelle & Brand DNA", detail: "Palette CSS/manifest · curation des médias · Tone of Voice" });
-  const brand = extractBrandSignals(crawl, profile.sectorSeed, profile.register);
+  // Couleurs du logo : le signal le plus fiable de l'identité visuelle (recoupé avec les CSS du site)
+  const logoCandidates = (crawl?.images ?? [])
+    .filter((i) => (i.context === "logo" || i.context === "icon" || i.context === "manifest_icon") && !BADGE_OR_PARTNER_LOGO.test(i.url))
+    .sort((a, b) => (a.context === "logo" ? 0 : 1) - (b.context === "logo" ? 0 : 1) || (b.width ?? 0) - (a.width ?? 0))
+    .slice(0, 3);
+  const logoColors = (
+    await Promise.all(logoCandidates.map((l) => withTimeout(logoColorsFromUrl(l.url), 8000, [] as string[])))
+  ).flat();
+  const brand = extractBrandSignals(crawl, profile.sectorSeed, profile.register, { logoColors });
   emit({ type: "signal", stage: "visual", label: brand.isNoBrandRescue ? "No-Brand Rescue" : "Couleur de marque", value: `${brand.rawPalette.primary} — ${brand.primarySource}`, confidence: brand.isNoBrandRescue ? "inferred_ai" : "extracted_web" });
   if (brand.fonts.length) emit({ type: "signal", stage: "visual", label: "Typographies détectées", value: brand.fonts.slice(0, 3).join(", "), confidence: "extracted_web" });
 

@@ -5,7 +5,8 @@
  */
 import type { RawPalette } from "@/schemas/blueprint";
 import type { CrawlResult } from "./web-crawler";
-import { hexToOklch, isNearlyNeutral, normalizeHex, paletteFromSeed, pickBrandColor, relativeLuminance } from "./wcag-palette";
+import { hexToOklch, isNearlyNeutral, normalizeHex, paletteFromSeed, relativeLuminance } from "./wcag-palette";
+import { chooseBrandColor, isPlatformDefault } from "./brand-color";
 
 export interface BrandSignals {
   rawPalette: RawPalette;
@@ -34,18 +35,19 @@ export function inferRegister(fonts: string[], primary: string | undefined, fall
   return fallback;
 }
 
-export function extractBrandSignals(crawl: CrawlResult | undefined, sectorSeed: string, sectorRegister: string): BrandSignals {
-  const candidates: Array<{ color: string; source: string }> = [];
-  if (crawl?.ok) {
-    if (crawl.manifest?.theme_color && !isNearlyNeutral(crawl.manifest.theme_color)) candidates.push({ color: crawl.manifest.theme_color, source: "manifest.json (theme_color)" });
-    if (crawl.themeColor && !isNearlyNeutral(crawl.themeColor)) candidates.push({ color: crawl.themeColor, source: "meta theme-color" });
-    const fromVars = pickBrandColor(crawl.cssVarColors);
-    if (fromVars) candidates.push({ color: fromVars, source: "variables CSS (--primary…)" });
-    const fromCss = pickBrandColor(crawl.cssColors);
-    if (fromCss) candidates.push({ color: fromCss, source: "styles CSS pondérés (boutons, header, liens)" });
-  }
+export function extractBrandSignals(crawl: CrawlResult | undefined, sectorSeed: string, sectorRegister: string, opts: { logoColors?: string[] } = {}): BrandSignals {
+  const pick = crawl?.ok || opts.logoColors?.length
+    ? chooseBrandColor({
+        logoColors: opts.logoColors ?? [],
+        themeColor: crawl?.themeColor,
+        manifestColor: crawl?.manifest?.theme_color,
+        cssVarColors: crawl?.cssVarColors ?? [],
+        cssScores: crawl?.cssColorScores ?? (crawl?.cssColors ?? []).map((color, i) => ({ color, score: 24 - i })),
+      })
+    : undefined;
+  const candidates: Array<{ color: string; source: string }> = pick ? [{ color: pick.color, source: pick.source }] : [];
   const chosen = candidates[0];
-  const extracted = [...new Set([...(crawl?.cssVarColors ?? []), ...(crawl?.cssColors ?? [])])].slice(0, 12);
+  const extracted = [...new Set([...(pick ? [pick.color, ...pick.alternatives] : []), ...(crawl?.cssColors ?? [])])].slice(0, 12);
 
   if (!chosen) {
     return {
@@ -63,7 +65,7 @@ export function extractBrandSignals(crawl: CrawlResult | undefined, sectorSeed: 
   // Secondaire/accent : autres couleurs de marque extraites si suffisamment distinctes en teinte
   const others = extracted
     .map((c) => normalizeHex(c)!.toUpperCase())
-    .filter((c) => c !== primary && !isNearlyNeutral(c))
+    .filter((c) => c !== primary && !isNearlyNeutral(c) && !isPlatformDefault(c))
     .filter((c) => Math.abs(hexToOklch(c).h - hexToOklch(primary).h) > 25);
   // Fond sombre ? (site majoritairement sombre)
   const darkBg = (crawl?.manifest?.background_color && relativeLuminance(crawl.manifest.background_color) < 0.05) || false;

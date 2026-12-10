@@ -7,6 +7,7 @@ import * as cheerio from "cheerio";
 import { absoluteUrl, fetchJson, fetchText } from "@/lib/http";
 import type { LiveFeed } from "@/schemas/evidence";
 import { normalizeHex } from "./wcag-palette";
+import { NON_BRAND_SELECTOR } from "./brand-color";
 import { classifyHost } from "./web-search";
 import { extractMainContent, removeSharedBoilerplate, renderText, sectionsByHeading, type ContentBlock, type ContentSection } from "./content-extractor";
 
@@ -33,6 +34,7 @@ export interface CrawlResult {
   pages: Array<{ url: string; title: string; role: string; textExcerpt: string; sections?: ContentSection[] }>;
   images: CrawledImage[];
   cssColors: string[];
+  cssColorScores: Array<{ color: string; score: number }>;
   cssVarColors: string[];
   fonts: string[];
   textSample: string;
@@ -91,7 +93,7 @@ function parseSrcset(srcset?: string): string | undefined {
 const COLOR_RE = /#(?:[0-9a-fA-F]{3}){1,2}\b|#[0-9a-fA-F]{8}\b|rgba?\([^)]+\)/g;
 
 /** Extraction pondérée des couleurs CSS : boutons, header, nav, variables --primary pèsent plus. */
-export function extractCssColors(css: string): { colors: string[]; varColors: string[] } {
+export function extractCssColors(css: string): { colors: string[]; varColors: string[]; scores: Array<{ color: string; score: number }> } {
   const counts = new Map<string, number>();
   const varColors: string[] = [];
   const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
@@ -99,6 +101,7 @@ export function extractCssColors(css: string): { colors: string[]; varColors: st
   while ((m = ruleRe.exec(css))) {
     const selector = m[1].toLowerCase();
     const body = m[2];
+    if (NON_BRAND_SELECTOR.test(selector)) continue; // plugins, cookies, presets d'éditeur : jamais la marque
     const weight = /button|btn|cta|header|nav|primary|accent|brand|\.menu|a:hover|link|banner|hero/.test(selector) ? 3 : 1;
     for (const decl of body.split(";")) {
       const [propRaw, ...rest] = decl.split(":");
@@ -118,7 +121,8 @@ export function extractCssColors(css: string): { colors: string[]; varColors: st
       }
     }
   }
-  return { colors: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 24), varColors };
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  return { colors: sorted.map(([c]) => c).slice(0, 24), varColors, scores: sorted.slice(0, 40).map(([color, score]) => ({ color, score })) };
 }
 
 export function extractFonts(css: string, html: string): string[] {
@@ -437,7 +441,7 @@ function mainContent($: cheerio.CheerioAPI): { text: string; sections: ContentSe
 export async function crawlSite(startUrl: string, opts: { maxPages?: number } = {}): Promise<CrawlResult> {
   const maxPages = opts.maxPages ?? 8;
   const empty: CrawlResult = {
-    homeUrl: startUrl, ok: false, jsonLd: [], socialLinks: {}, pages: [], images: [], cssColors: [], cssVarColors: [], fonts: [],
+    homeUrl: startUrl, ok: false, jsonLd: [], socialLinks: {}, pages: [], images: [], cssColors: [], cssColorScores: [], cssVarColors: [], fonts: [],
     textSample: "", pdfLinks: [], liveFeeds: [], faq: [], openingHours: [], events: [], products: [], isJsOnly: false,
   };
   let home: Awaited<ReturnType<typeof fetchText>>;
@@ -507,8 +511,9 @@ export async function crawlSite(startUrl: string, opts: { maxPages?: number } = 
   const sheets = $('link[rel="stylesheet"]').map((_, el) => absoluteUrl($(el).attr("href"), base)).get().filter(Boolean).slice(0, 4) as string[];
   const sheetTexts = await Promise.allSettled(sheets.map((s) => fetchText(s, { timeoutMs: 5000, maxBytes: 600_000 })));
   for (const s of sheetTexts) if (s.status === "fulfilled") css += "\n" + s.value.text;
-  const { colors, varColors } = extractCssColors(css);
+  const { colors, varColors, scores } = extractCssColors(css);
   result.cssColors = colors;
+  result.cssColorScores = scores;
   result.cssVarColors = varColors;
   result.fonts = extractFonts(css, home.text);
 
