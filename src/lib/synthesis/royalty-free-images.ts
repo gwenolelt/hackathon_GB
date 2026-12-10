@@ -1,14 +1,7 @@
 /**
  * Moteur d'images libres de droits & secours visuel (Étape 3).
  *
- * Hiérarchie de sélection par item/rôle :
- *  1. Image du site officiel déjà vérifiée (`ev.visualRaw.candidateAssets`), en priorisant la photo issue de la même sous-page,
- *  2. Photo libre géolocalisée / patrimoniale UNIQUEMENT pour les entités territoriales (`isTerritorialEntity`),
- *  3. Recherche Wikimedia Commons sectorielle (jamais par nom de ville pour une entreprise privée),
- *  4. Catalogue sectoriel vérifié libre de droits (`SECTOR_STOCK_CATALOG`) sans mélange inter-métiers.
- *
- * Aucune carte administrative, archive microforme, statue religieuse ni photo d'un autre métier
- * ne peut contaminer une entreprise ou une association.
+ * Only images found on the confirmed official website can be used in the app.
  */
 import type { AppBlueprint, BlueprintSection, SectionItem } from "@/schemas/blueprint";
 import type { DiscoveryEvidence, Provenance } from "@/schemas/evidence";
@@ -292,10 +285,10 @@ export async function searchWikimediaPhotos(queries: string[], limit = 10): Prom
 }
 
 /** Construit le réservoir ordonné de photos HTTPS pour illustrer l'application. */
-export function buildEvidencePhotoPool(ev: DiscoveryEvidence, category: BusinessCategory, commonsExtra: StockPhoto[] = []): StockPhoto[] {
+export function buildEvidencePhotoPool(ev: DiscoveryEvidence): StockPhoto[] {
   const pool: StockPhoto[] = [];
   const seen = new Set<string>();
-  const territorial = isTerritorialEntity(ev, category);
+  const officialAssets = verifiedOfficialWebsiteAssets(ev);
   const push = (url: string | undefined, caption: string, provenance: Provenance, pageUrl?: string) => {
     if (!url || !isPublicHttps(url)) return;
     const clean = cleanWikimediaUrl(url);
@@ -304,48 +297,32 @@ export function buildEvidencePhotoPool(ev: DiscoveryEvidence, category: Business
     pool.push({ url: clean, caption, provenance, pageUrl });
   };
 
-  // 1. Photos réelles du site officiel (hors logos / icônes)
-  for (const a of ev.visualRaw.candidateAssets) {
+  for (const a of officialAssets) {
     if (a.roleHint === "logo" || a.roleHint === "app_icon") continue;
     push(a.url, a.alt || ev.entity.displayName, a.provenance, a.provenance.sourceUrl);
-  }
-  // 2. Photos Wikipédia / OpenAgenda / Wikidata : uniquement pour entités territoriales (ou page propre à l'entité)
-  const wikiImg = ev.communityData.wikipediaImage;
-  if (wikiImg && !EXCLUDED_COMMONS.test(wikiImg)) {
-    const firstWord = foldText(ev.entity.displayName).split(" ").find((w) => w.length >= 4);
-    const isOwnEntityWiki = Boolean(firstWord && ev.communityData.wikipediaUrl && foldText(ev.communityData.wikipediaUrl).includes(firstWord));
-    if (territorial || isOwnEntityWiki) {
-      push(wikiImg, ev.entity.city || ev.entity.displayName, stockProv("Photo libre de droits (Wikimedia Commons)", ev.communityData.wikipediaUrl));
-    }
-  }
-  if (territorial) {
-    for (const evItem of ev.localContext.upcomingEvents) {
-      if (evItem.imageUrl && !EXCLUDED_COMMONS.test(evItem.imageUrl)) {
-        push(evItem.imageUrl, evItem.title, stockProv("OpenAgenda", evItem.sourceUrl));
-      }
-    }
-    for (const h of ev.localContext.heritagePlaces ?? []) {
-      if (EXCLUDED_COMMONS.test(`${h.name} ${h.imageUrl}`)) continue;
-      push(h.imageUrl, h.name, stockProv(`Wikimedia Commons — ${h.commonsFile}`, `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(h.commonsFile.replace(/ /g, "_"))}`));
-    }
-  }
-  // 3. Recherche Wikimedia Commons sectorielle
-  for (const c of commonsExtra) push(c.url, c.caption, c.provenance);
-  // 4. Catalogue libre de droits sectoriel vérifié (sans mélange inter-métiers)
-  for (const key of resolveSectorCatalogKeys(category, ev)) {
-    for (const s of SECTOR_STOCK_CATALOG[key] ?? []) push(s.url, s.caption, s.provenance);
   }
   return pool;
 }
 
-/** Vrai si une image existante doit être remplacée (carte, chapelle, boulangerie ou hors secteur). */
-function isStaleOrOffTopicImage(url: string | undefined, territorial: boolean): boolean {
-  if (!url || !isPublicHttps(url)) return true;
-  if (EXCLUDED_COMMONS.test(url)) return true;
-  if (!territorial && /wikimedia\.org/i.test(url) && /chapelle|cort[ei]|boulangerie|iranian_handicraft|sainte[-_ ]c|briec[-_ ](?:sols|hydro|querelle)/i.test(url)) {
-    return true;
+function verifiedOfficialWebsiteAssets(ev: DiscoveryEvidence) {
+  let officialHost = "";
+  try {
+    officialHost = new URL(ev.webData.officialUrl ?? "").hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    return [];
   }
-  return false;
+  if (!officialHost) return [];
+
+  return ev.visualRaw.candidateAssets.filter((asset) => {
+    if (asset.provenance.sourceType !== "website") return false;
+    try {
+      const sourceHost = new URL(asset.provenance.sourceUrl ?? "").hostname.replace(/^www\./, "").toLowerCase();
+      const imageHost = new URL(asset.url).hostname.replace(/^www\./, "").toLowerCase();
+      return sourceHost === officialHost && imageHost === officialHost;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Choisit la photo la plus pertinente non encore utilisée dans cette rubrique. */
@@ -393,82 +370,60 @@ function attachPhotoToItem(item: SectionItem, photo: StockPhoto): SectionItem {
 }
 
 /**
- * Garantit que :
- *  - `brandDna.heroImageUrl` possède une photo HTTPS HD cohérente avec le métier,
- *  - chaque rubrique `article`, `event`, `about` et `photo` reçoit des visuels variés adaptés au secteur
- *    pour activer les templates visuels GoodBarber (`Visual Card` / `Une Story`).
+ * Removes images from unverified sources and reuses only official-site assets.
  */
-export async function illustrateBlueprint(
-  bp: AppBlueprint,
-  ev: DiscoveryEvidence,
-  opts: { allowRemoteLookup?: boolean } = {},
-): Promise<AppBlueprint> {
-  const category = bp.businessCategory as BusinessCategory;
-  const territorial = isTerritorialEntity(ev, category);
-  let commonsExtra: StockPhoto[] = [];
-  if (opts.allowRemoteLookup !== false) {
-    const city = ev.entity.city ? `${ev.entity.city} France` : "";
-    const sitePhotoCount = ev.visualRaw.candidateAssets.filter((a) => a.roleHint !== "logo" && a.roleHint !== "app_icon").length;
-    let queries: string[] = [];
-    if (territorial) {
-      queries = [
-        city || `${bp.businessLabel} France`,
-        ev.entity.kind === "public_body" && ev.entity.city ? `mairie ${ev.entity.city}` : `${bp.businessLabel}`,
-      ].filter(Boolean);
-    } else if (sitePhotoCount < 2) {
-      const sectorKeys = resolveSectorCatalogKeys(category, ev);
-      if (sectorKeys.includes("plomberie_chauffage")) queries = ["heat pump installation residential", "modern bathroom shower renovation"];
-      else if (sectorKeys.includes("electricite_habitat")) queries = ["electrical distribution panel residential"];
-      else queries = [bp.businessLabel];
-    }
-    if (queries.length) commonsExtra = await searchWikimediaPhotos(queries, 8);
-  }
-  const pool = buildEvidencePhotoPool(ev, category, commonsExtra);
-  if (!pool.length) return bp;
+export async function illustrateBlueprint(bp: AppBlueprint, ev: DiscoveryEvidence): Promise<AppBlueprint> {
+  const officialAssets = verifiedOfficialWebsiteAssets(ev);
+  const officialAssetUrls = new Set(officialAssets.map((asset) => asset.url));
+  const verifiedLogo = Boolean(bp.brandDna.logoUrl && officialAssetUrls.has(bp.brandDna.logoUrl));
+  const generatedMonogram = Boolean(bp.brandDna.isNoBrandRescue && bp.brandDna.logoUrl);
+  const pool = buildEvidencePhotoPool(ev);
+  const allowedImages = new Set(pool.map((photo) => photo.url));
 
-  const firstOfficialPhoto = pool.find((p) => p.provenance.sourceType === "website");
-  const currentHeroInvalid = isStaleOrOffTopicImage(bp.brandDna.heroImageUrl, territorial);
-  const heroChosen =
-    !currentHeroInvalid && !(firstOfficialPhoto && bp.brandDna.heroProvenance?.sourceType === "wikimedia_commons")
-      ? undefined
-      : firstOfficialPhoto ?? pool[0];
+  const firstOfficialPhoto = pool[0];
+  const currentHeroInvalid = !bp.brandDna.heroImageUrl || !allowedImages.has(bp.brandDna.heroImageUrl);
+  const heroChosen = currentHeroInvalid ? firstOfficialPhoto : undefined;
   const heroImageUrl = heroChosen ? heroChosen.url : bp.brandDna.heroImageUrl!;
   const heroProvenance = heroChosen ? heroChosen.provenance : bp.brandDna.heroProvenance;
 
   const sections: BlueprintSection[] = bp.sections.map((sec, secIdx) => {
-    if (!["article", "event", "about", "photo"].includes(sec.goodbarberType)) return sec;
+    const canIllustrate = ["article", "event", "about", "photo"].includes(sec.goodbarberType);
     const used = new Set<string>();
-    for (const it of sec.items) {
-      if (it.imageUrl && !isStaleOrOffTopicImage(it.imageUrl, territorial)) used.add(it.imageUrl);
-    }
+    for (const item of sec.items) if (item.imageUrl && allowedImages.has(item.imageUrl)) used.add(item.imageUrl);
     const items = sec.items.map((it, idx) => {
-      const replaceExisting = isStaleOrOffTopicImage(it.imageUrl, territorial);
-      if (!replaceExisting && it.imageUrl) {
-        if (it.blocks && !it.blocks.some((b) => b.kind === "photo")) {
+      const blocks = it.blocks?.filter((block) => block.kind !== "photo" || (block.image && allowedImages.has(block.image)));
+      const imageUrl = it.imageUrl && allowedImages.has(it.imageUrl) ? it.imageUrl : undefined;
+      const cleanItem = { ...it, imageUrl, blocks };
+      if (imageUrl) {
+        if (blocks && !blocks.some((block) => block.kind === "photo")) {
           return {
-            ...it,
-            blocks: [{ kind: "photo" as const, image: it.imageUrl, altText: it.title.slice(0, 200), isThumbnail: true }, ...it.blocks],
+            ...cleanItem,
+            blocks: [{ kind: "photo" as const, image: imageUrl, altText: it.title.slice(0, 200), isThumbnail: true }, ...blocks],
           };
         }
-        return it;
+        return cleanItem;
       }
+      if (!canIllustrate) return cleanItem;
       const chosen = pickUnusedPhoto(pool, used, `${sec.title} ${it.title}`, secIdx * 3 + idx, it.provenance.sourceUrl);
-      if (!chosen) return it;
+      if (!chosen) return cleanItem;
       used.add(chosen.url);
-      return attachPhotoToItem(it, chosen);
+      return attachPhotoToItem(cleanItem, chosen);
     });
     return { ...sec, items };
   });
 
-  const existingValidGallery = bp.brandDna.galleryUrls.filter((u) => !isStaleOrOffTopicImage(u, territorial));
+  const existingValidGallery = bp.brandDna.galleryUrls.filter((url) => allowedImages.has(url));
   const galleryUrls = [...new Set([...existingValidGallery, ...pool.map((p) => p.url)])].slice(0, 12);
 
   return {
     ...bp,
     brandDna: {
       ...bp.brandDna,
-      heroImageUrl,
-      heroProvenance,
+      logoUrl: verifiedLogo || generatedMonogram ? bp.brandDna.logoUrl : undefined,
+      logoProvenance: verifiedLogo || generatedMonogram ? bp.brandDna.logoProvenance : undefined,
+      iconUrl: bp.brandDna.iconUrl && officialAssetUrls.has(bp.brandDna.iconUrl) ? bp.brandDna.iconUrl : undefined,
+      heroImageUrl: heroImageUrl && allowedImages.has(heroImageUrl) ? heroImageUrl : undefined,
+      heroProvenance: heroImageUrl && allowedImages.has(heroImageUrl) ? heroProvenance : undefined,
       galleryUrls,
     },
     sections,

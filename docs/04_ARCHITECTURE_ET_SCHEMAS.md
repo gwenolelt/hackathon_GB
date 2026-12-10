@@ -59,7 +59,7 @@ d:\Hackaton_Goodbarber_2026/
 │   │   ├── synthesis/                  # Intelligence métier & personnalisation
 │   │   │   ├── profiles/               # Profils métier déclaratifs (entreprise/asso/public)
 │   │   │   ├── editorial-composer.ts   # Rédaction mobile structurée multi-blocs (photo/quote/text)
-│   │   │   ├── royalty-free-images.ts  # Recherche Wikimedia Commons + catalogue stock CC sectoriel
+│   │   │   ├── royalty-free-images.ts  # Sélection des images du domaine officiel confirmé uniquement
 │   │   │   ├── llm.ts                  # Client multi-LLM structuré (Anthropic / Gemini / OpenAI)
 │   │   │   ├── blueprint-generator.ts  # Evidence -> AppBlueprint structuré
 │   │   │   ├── shadow-ux-audit.ts      # Simulation 3 personas + optimisation ≤ 2 taps

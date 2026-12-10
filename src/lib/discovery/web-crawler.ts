@@ -285,7 +285,7 @@ function extractImages($: cheerio.CheerioAPI, pageUrl: string, isHome: boolean):
     if (u) out.push({ url: u, width: ogW, height: ogH, context: "og", pageUrl });
   }
   if (isHome) {
-    $('link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="icon"][sizes]').each((_, el) => {
+    $('link[rel~="apple-touch-icon"], link[rel~="apple-touch-icon-precomposed"], link[rel~="icon"]').each((_, el) => {
       const sizes = $(el).attr("sizes")?.split("x").map(Number);
       const u = absoluteUrl($(el).attr("href"), pageUrl);
       if (u) out.push({ url: u, width: sizes?.[0], height: sizes?.[1], context: "icon", pageUrl });
@@ -536,6 +536,10 @@ export async function crawlSite(startUrl: string, opts: { maxPages?: number } = 
     manifestTask,
   ]);
   result.liveFeeds = feeds;
+  if (!result.images.some(({ context }) => context === "icon" || context === "manifest_icon")) {
+    const favicon = absoluteUrl("/favicon.ico", base);
+    if (favicon) result.images.push({ url: favicon, context: "icon", pageUrl: base });
+  }
   for (const p of pages) {
     if (p.status !== "fulfilled") continue;
     const { u, r } = p.value;

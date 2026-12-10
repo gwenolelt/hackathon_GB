@@ -27,6 +27,17 @@ const SCORE_PARTS: Array<{ key: keyof AppBlueprint["personalizationScore"]["brea
 
 const COPILOT_SUGGESTIONS = ["Passe en tutoiement", "Mets une couleur principale verte", "Ajoute une rubrique Galerie", "Mode sombre", "Retire le custom code"];
 
+function blueprintImageUrls(bp: AppBlueprint): string[] {
+  return [...new Set([
+    bp.brandDna.heroImageUrl,
+    ...bp.brandDna.galleryUrls,
+    ...bp.sections.flatMap((section) => section.items.flatMap((item) => [
+      item.imageUrl,
+      ...(item.blocks ?? []).filter((block) => block.kind === "photo").map((block) => block.image),
+    ])),
+  ].filter((url): url is string => Boolean(url)))];
+}
+
 export function BlueprintStudio({
   blueprint: bp,
   evidence: ev,
@@ -66,6 +77,57 @@ export function BlueprintStudio({
 
   const score = bp.personalizationScore;
   const p = bp.brandDna.palette;
+  const imageUrls = blueprintImageUrls(bp);
+
+  function moveGalleryImage(url: string, direction: -1 | 1) {
+    const gallery = [...bp.brandDna.galleryUrls];
+    const index = gallery.indexOf(url);
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= gallery.length) return;
+    [gallery[index], gallery[nextIndex]] = [gallery[nextIndex], gallery[index]];
+    onBlueprintChange({ ...bp, brandDna: { ...bp.brandDna, galleryUrls: gallery } });
+  }
+
+  function removeImage(url: string) {
+    const heroWasRemoved = bp.brandDna.heroImageUrl === url;
+    onBlueprintChange({
+      ...bp,
+      brandDna: {
+        ...bp.brandDna,
+        heroImageUrl: heroWasRemoved ? undefined : bp.brandDna.heroImageUrl,
+        heroProvenance: heroWasRemoved ? undefined : bp.brandDna.heroProvenance,
+        galleryUrls: bp.brandDna.galleryUrls.filter((image) => image !== url),
+      },
+      sections: bp.sections.map((section) => ({
+        ...section,
+        items: section.items.map((item) => ({
+          ...item,
+          imageUrl: item.imageUrl === url ? undefined : item.imageUrl,
+          blocks: item.blocks?.filter((block) => !(block.kind === "photo" && block.image === url)),
+        })),
+      })),
+    });
+  }
+
+  function setHeroImage(url: string) {
+    const asset = ev.visualRaw.candidateAssets.find((candidate) => candidate.url === url);
+    onBlueprintChange({
+      ...bp,
+      brandDna: {
+        ...bp.brandDna,
+        heroImageUrl: url,
+        heroProvenance: asset?.provenance,
+      },
+    });
+  }
+
+  function addToGallery(url: string) {
+    if (bp.brandDna.galleryUrls.includes(url)) return;
+    onBlueprintChange({
+      ...bp,
+      brandDna: { ...bp.brandDna, galleryUrls: [...bp.brandDna.galleryUrls, url] },
+    });
+  }
 
   return (
     <section className="mx-auto max-w-[1320px] px-5 lg:px-8 pt-8 pb-20">
@@ -240,13 +302,50 @@ export function BlueprintStudio({
                 </div>
               </div>
             </div>
-            {(bp.brandDna.heroImageUrl || bp.brandDna.galleryUrls.length > 0) && (
+            {imageUrls.length > 0 && (
               <div className="mt-5">
-                <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide mb-2">Médias curés (icônes, bannières cookies et logos partenaires exclus)</div>
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {[bp.brandDna.heroImageUrl, ...bp.brandDna.galleryUrls].filter(Boolean).slice(0, 8).map((u) => (
-                    <img key={u} src={u!} alt="" className="h-24 w-36 shrink-0 rounded-m object-cover bg-ink-50" loading="lazy" />
-                  ))}
+                <div className="mb-3">
+                  <div className="text-[12px] font-bold text-ink-600 uppercase tracking-wide">Images du site officiel prévues dans l&apos;app</div>
+                  <p className="mt-1 text-[13px] text-ink-600">Seules les images du domaine officiel sont proposées. Réordonne la galerie, choisis le Hero et retire les images que tu ne veux pas envoyer à GoodBarber.</p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {imageUrls.map((url) => {
+                    const galleryIndex = bp.brandDna.galleryUrls.indexOf(url);
+                    const asset = ev.visualRaw.candidateAssets.find((candidate) => candidate.url === url);
+                    let host = url;
+                    try {
+                      host = new URL(url).hostname;
+                    } catch {
+                      // Keep the original URL visible if it is not absolute.
+                    }
+                    return (
+                      <div key={url} className="min-w-0 overflow-hidden rounded-m border border-ink-100 bg-white">
+                        <img src={url} alt={asset?.alt ?? ""} className="h-32 w-full object-cover bg-ink-50" loading="lazy" />
+                        <div className="p-3">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <span className="truncate text-[12px] font-semibold text-ink-710" title={asset?.provenance.sourceLabel ?? host}>
+                              {asset?.provenance.sourceLabel ?? host}
+                            </span>
+                            {bp.brandDna.heroImageUrl === url && <Badge tone="blue">Hero</Badge>}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {bp.brandDna.heroImageUrl !== url && (
+                              <Button type="button" variant="secondary" size="s" onClick={() => setHeroImage(url)}>Choisir Hero</Button>
+                            )}
+                            {galleryIndex >= 0 ? (
+                              <>
+                                <Button type="button" variant="secondary" size="s" disabled={galleryIndex === 0} aria-label="Monter dans la galerie" onClick={() => moveGalleryImage(url, -1)}>↑</Button>
+                                <Button type="button" variant="secondary" size="s" disabled={galleryIndex === bp.brandDna.galleryUrls.length - 1} aria-label="Descendre dans la galerie" onClick={() => moveGalleryImage(url, 1)}>↓</Button>
+                              </>
+                            ) : (
+                              <Button type="button" variant="secondary" size="s" onClick={() => addToGallery(url)}>Ajouter à la galerie</Button>
+                            )}
+                            <Button type="button" variant="danger" size="s" onClick={() => removeImage(url)}>Retirer</Button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -6,6 +6,7 @@ import { promoteHttpsImageUrl, BADGE_OR_PARTNER_LOGO } from "@/lib/discovery/ass
 import { AppBlueprintSchema } from "@/schemas/blueprint";
 import { DiscoveryEvidenceSchema, type DiscoveryEvidence } from "@/schemas/evidence";
 import { generateBlueprint } from "@/lib/synthesis/blueprint-generator";
+import { buildEvidencePhotoPool } from "@/lib/synthesis/royalty-free-images";
 import { compileBlueprint, DryRunCaller, splitFontCandidates } from "@/lib/goodbarber/compiler";
 import { generateCustomCode } from "@/lib/goodbarber/studio-generator";
 import { buildAccessiblePalette, paletteFromSeed } from "@/lib/discovery/wcag-palette";
@@ -141,6 +142,52 @@ describe("Corrections Partie 1 : encodage, HTTPS images & compatibilité ascenda
     expect(promoteHttpsImageUrl("https://cdn.example.org/pic.jpg")).toBe("https://cdn.example.org/pic.jpg");
   });
 
+  it("ne retient que les images hébergées sur le domaine officiel confirmé", () => {
+    const evidence = makeCorteLikeEvidence();
+    evidence.visualRaw.candidateAssets = [
+      {
+        url: "https://www.mairie-corte.fr/images/hero.jpg",
+        roleHint: "hero_banner",
+        qualityScore: 0.9,
+        provenance: {
+          sourceType: "website",
+          sourceUrl: "http://www.mairie-corte.fr/",
+          sourceLabel: "Site officiel",
+          confidence: "extracted_web",
+          extractedAt: new Date().toISOString(),
+        },
+      },
+      {
+        url: "https://images.google.com/as-troyes.jpg",
+        roleHint: "gallery_item",
+        qualityScore: 0.9,
+        provenance: {
+          sourceType: "website",
+          sourceUrl: "http://www.mairie-corte.fr/",
+          sourceLabel: "Site officiel",
+          confidence: "extracted_web",
+          extractedAt: new Date().toISOString(),
+        },
+      },
+      {
+        url: "https://upload.wikimedia.org/wikipedia/commons/image.jpg",
+        roleHint: "gallery_item",
+        qualityScore: 0.9,
+        provenance: {
+          sourceType: "wikimedia_commons",
+          sourceUrl: "https://commons.wikimedia.org/wiki/File:Image.jpg",
+          sourceLabel: "Wikimedia Commons",
+          confidence: "extracted_community",
+          extractedAt: new Date().toISOString(),
+        },
+      },
+    ];
+
+    expect(buildEvidencePhotoPool(evidence).map((photo) => photo.url)).toEqual([
+      "https://www.mairie-corte.fr/images/hero.jpg",
+    ]);
+  });
+
   it("reste 100 % rétrocompatible avec les runs existants dans .data/runs", () => {
     const corteFile = path.join(process.cwd(), ".data/runs/run_mxhkpydp_d3941d.json");
     if (!fs.existsSync(corteFile)) return;
@@ -149,22 +196,21 @@ describe("Corrections Partie 1 : encodage, HTTPS images & compatibilité ascenda
   });
 });
 
-describe("Synthèse Éditoriale & Illustration Libre de Droits", () => {
-  it("produit un AppBlueprint riche et illustré pour une commune (Corte)", async () => {
+describe("Synthèse Éditoriale & Images Officielles", () => {
+  it("produit un AppBlueprint riche sans images tierces quand le site officiel n'en fournit pas", async () => {
     const ev = makeCorteLikeEvidence();
     const bp = await generateBlueprint(ev, { useLlm: false, allowRemoteLookup: false });
 
     const services = bp.sections.find((s) => s.key === "services")!;
     expect(services.items.length).toBeGreaterThanOrEqual(6);
     expect(services.items[0].pinned).toBe(true);
-    expect(services.items.every((i) => i.imageUrl?.startsWith("https://"))).toBe(true);
-    expect(services.items.every((i) => (i.blocks?.length ?? 0) >= 2)).toBe(true);
+    expect(services.items.every((i) => !i.imageUrl && !(i.blocks ?? []).some((block) => block.kind === "photo"))).toBe(true);
 
     // Actualités présentes même sans flux RSS grâce aux pages crawlées du site officiel
     const news = bp.sections.find((s) => s.key === "news");
     expect(news).toBeDefined();
     expect(news!.items.length).toBeGreaterThanOrEqual(2);
-    expect(news!.items.every((i) => i.imageUrl?.startsWith("https://"))).toBe(true);
+    expect(news!.items.every((i) => !i.imageUrl)).toBe(true);
 
     // Conseil municipal hiérarchisé (Maire + Adjoints + Conseillers)
     const council = bp.sections.find((s) => s.key === "council")!;
@@ -176,11 +222,11 @@ describe("Synthèse Éditoriale & Illustration Libre de Droits", () => {
     const faq = bp.sections.find((s) => s.key === "faq")!;
     expect(faq.items.length).toBeGreaterThanOrEqual(4);
     expect(faq.items.every((i) => (i.bodyMarkdown?.length ?? 0) > 120)).toBe(true);
-    expect(faq.items.every((i) => i.imageUrl?.startsWith("https://"))).toBe(true);
+    expect(faq.items.every((i) => !i.imageUrl)).toBe(true);
 
     // Home blocks contiennent la grille Accès rapide et des blocs de contenu
     expect(bp.homeBlocks.some((b) => b.kind === "shortcuts_grid")).toBe(true);
-    expect(bp.brandDna.heroImageUrl).toMatch(/^https:\/\//);
+    expect(bp.brandDna.heroImageUrl).toBeUndefined();
 
     // Custom Code inclut les vraies données de Corte et gb-microapp-root dès le départ
     expect(bp.customCodeIdea?.html).toContain('id="gb-microapp-root"');
@@ -620,6 +666,7 @@ describe("Entreprise artisanale (Aquathis — Plomberie / Chauffage / Électrici
     for (const u of allUrls) {
       expect(u).not.toMatch(/Sols\.png|Hydro|Chapelle|BOULANGERIE|Corte_|querelle/i);
     }
+    expect(allUrls).toHaveLength(0);
 
     // FAQ activée grâce au téléphone / email extraits du texte brut
     const faq = bp.sections.find((s) => s.key === "faq");

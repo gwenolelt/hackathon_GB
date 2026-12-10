@@ -210,11 +210,8 @@ export async function runDiscovery(runId: string, inputEntity: EntityCandidate, 
   emit({ type: "signal", stage: "visual", label: brand.isNoBrandRescue ? "No-Brand Rescue" : "Couleur de marque", value: `${brand.rawPalette.primary} — ${brand.primarySource}`, confidence: brand.isNoBrandRescue ? "inferred_ai" : "extracted_web" });
   if (brand.fonts.length) emit({ type: "signal", stage: "visual", label: "Typographies détectées", value: brand.fonts.slice(0, 3).join(", "), confidence: "extracted_web" });
 
-  const extraAssets: Array<{ url: string; role: "gallery_item" | "hero_banner"; provenance: Provenance }> = [];
-  if (wiki?.imageUrl) extraAssets.push({ url: wiki.imageUrl, role: entity.kind === "public_body" ? "hero_banner" : "gallery_item", provenance: prov("wikipedia", "Wikimedia Commons (licence libre)", "extracted_community", wiki.url) });
-  for (const ev of (agenda ?? []).slice(0, 2)) if (ev.imageUrl) extraAssets.push({ url: ev.imageUrl, role: "gallery_item", provenance: prov("openagenda", "OpenAgenda", "extracted_community", ev.sourceUrl) });
   const assets =
-    (await collect(ctx, { source: "Curation des médias", stage: "visual", circle: 5, timeoutMs: 15_000 }, () => curateAssets(crawl?.images ?? [], extraAssets), (a) => {
+    (await collect(ctx, { source: "Curation des médias du site officiel", stage: "visual", circle: 5, timeoutMs: 15_000 }, () => curateAssets(crawl?.images ?? []), (a) => {
       const roles = a.reduce<Record<string, number>>((acc, x) => ((acc[x.roleHint] = (acc[x.roleHint] ?? 0) + 1), acc), {});
       return Object.entries(roles).map(([k, v]) => `${v} ${k}`).join(" · ") || "aucune image exploitable";
     })) ?? [];

@@ -62,7 +62,7 @@ Une fois l'entité confirmée (avec éventuels liens/description ajoutés par l'
    - Priorité : `Home`, `sitemap.xml`, pages détectées comme *À propos / Histoire*, *Menu / Tarifs / Services / Boutique*, *Contact / Horaires / Accès*, *Agenda / Événements*, *Actualités / Blog*, *FAQ*.
    - **Extraction structurée prioritaire** :
      - Balises `JSON-LD / Schema.org` (`LocalBusiness`, `Restaurant`, `Product`, `Event`, `FAQPage`, `OpeningHoursSpecification`, `PostalAddress`, `sameAs` → liens réseaux sociaux !),
-     - OpenGraph (`og:image`, `og:title`, `og:description`), `<link rel="icon">`, `apple-touch-icon`, `manifest.json` (souvent contient déjà `theme_color`, `background_color` et des icônes HD !).
+     - OpenGraph (`og:image`, `og:title`, `og:description`), `<link rel="icon">`, `apple-touch-icon`, `manifest.json` (souvent contient déjà `theme_color`, `background_color` et des icônes HD !). Si aucune icône n'est déclarée dans la page ou le manifeste, essayer le favicon standard à la racine (`/favicon.ico`) ; le filtre qualité exclut toujours les fichiers trop petits pour une icône d'application.
 3. **Sondage de « Flux Vivants » (*Live Sync Detection*)** :
    - Tester automatiquement : `/wp-json/wp/v2/posts`, `/feed` ou `<link rel="alternate" type="application/rss+xml">`, `/products.json` (Shopify), liens `.ics` / Google Calendar, chaîne YouTube (flux RSS natif `feeds/videos.xml?channel_id=...`), flux Podcast RSS.
    - Enregistrer chaque flux trouvé dans `blueprint.liveFeeds[]` (pour soit importer les vrais derniers articles/produits immédiatement, soit indiquer les connecteurs dynamiques GoodBarber à activer).
@@ -80,7 +80,7 @@ Une fois l'entité confirmée (avec éventuels liens/description ajoutés par l'
   - Ne jamais contourner de login/CAPTCHA. Extraire proprement les URLs de profils (`sameAs`, liens footer, résultats de recherche), descriptions publiques (snippets/OG), liens bio (Linktree, etc.) et vidéos publiques YouTube.
 
 ### Cercle 4 — Enrichissement par le Contexte Local & Open Data (Valeur ajoutée au-delà du site)
-- **Wikipédia / Wikidata API** (gratuit, sans clé) : utile pour communes, monuments, clubs historiques, festivals, marques connues (résumé fiable, image Wikimedia Commons libre de droits, liens officiels).
+- **Wikipédia / Wikidata API** (gratuit, sans clé) : utile pour le contexte de recherche (résumés et liens officiels). Les images Wikimedia peuvent enrichir les preuves de découverte, mais ne sont pas injectées dans l'app GoodBarber.
 - **OpenStreetMap Overpass API** (gratuit, sans clé) : à partir de `(latitude, longitude)` de l'entité :
   - Vérifier les tags OSM de l'entité elle-même (horaires, `wheelchair`, `website`, `cuisine`),
   - Pour les profils **Organisme public**, **Tourisme/Hôtel**, **Association locale** : récupérer les **POI utiles autour** (parkings, plages, parcs, équipements sportifs/culturels, monuments, arrêts de bus) pour pré-peupler une rubrique *« Carte / Autour de nous »* ultra-pertinente !
@@ -98,10 +98,10 @@ Une fois l'entité confirmée (avec éventuels liens/description ajoutés par l'
    - Vérifier les paires critiques : `textOnBackground` (≥ 4.5:1), `textOnSurface` (≥ 4.5:1), `textOnPrimary` (≥ 4.5:1), `primaryOnBackground` (≥ 3:1 pour composants UI).
    - Ajuster automatiquement la luminosité (L) en préservant la teinte (H) de la marque jusqu'à atteindre **WCAG AA minimum**. Conserver dans le Blueprint `rawPalette` vs `accessiblePalette` pour montrer le avant/après au jury !
 3. **Curation & Scoring des médias** :
-   - Collecter les images candidates (OpenGraph, JSON-LD, `manifest.json`, balises `<img>` du site, Wikimedia Commons, photos locales).
+   - Collecter les images candidates depuis le site officiel (OpenGraph, JSON-LD, `manifest.json`, balises `<img>`). Pour le provisioning GoodBarber, ne conserver que les images dont la page source et le domaine de l'image correspondent au domaine officiel confirmé. Les liens de réseaux sociaux officiels sont détectés, mais leurs images ne sont pas encore collectées. Ne pas ajouter automatiquement d'images Wikimedia, OpenAgenda, catalogue sectoriel ou autre site tiers ; si aucune image officielle n'est trouvée, laisser l'app sans photo plutôt que de proposer une image non vérifiée.
    - Filtrer automatiquement : largeur < 200 px, formats SVG cassés/trackers, mots-clés parasites (`cookie`, `sprite`, `badge`, `payment`, `visa`, `mastercard`, `facebook-icon`, `arrow`), ratio extrême.
    - Classer chaque image retenue par rôle (`app_icon`, `logo`, `hero_banner`, `section_cover`, `gallery_item`, `product_photo`).
-   - **No-Brand Rescue (Niveau 0/1)** : si aucun logo exploitable n'est trouvé, générer un **monogramme SVG/PNG propre** aux couleurs de la palette WCAG et l'héberger en HTTPS public ; utiliser des photos libres vérifiées (Wikimedia / Unsplash API si configurée) marquées `suggested_ai`.
+   - **No-Brand Rescue (Niveau 0/1)** : si aucun logo exploitable n'est trouvé, générer un **monogramme SVG/PNG propre** aux couleurs de la palette WCAG et l'héberger en HTTPS public. Ne pas remplacer l'absence de photos officielles par des images génériques.
 4. **Empreinte éditoriale (*Tone of Voice*)** :
    - Analyser un échantillon de textes du site / réseaux / avis :
      - `addressForm`: `vous` | `tu` | `neutral`

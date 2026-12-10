@@ -177,7 +177,7 @@ function factsFaq(ev: DiscoveryEvidence, addressForm: "vous" | "tu" | "neutral")
 export interface GenerateOptions {
   emit?: Emit;
   useLlm?: boolean;
-  /** Permet de désactiver la recherche Wikimedia en direct pendant les tests unitaires hors ligne. */
+  /** Conservé pour compatibilité avec les anciens appels ; aucune recherche d'image distante n'est lancée. */
   allowRemoteLookup?: boolean;
 }
 
@@ -200,11 +200,7 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   const icon = assets.find((a) => a.roleHint === "app_icon");
   const hero = assets.find((a) => a.roleHint === "hero_banner") ?? assets.find((a) => a.roleHint === "section_cover");
   const siteGallery = assets.filter((a) => a.roleHint === "gallery_item" || (a.roleHint === "hero_banner" && a !== hero)).slice(0, 8);
-  // Photos libres des lieux remarquables (Wikimedia Commons via Wikidata) : réservées aux entités territoriales
-  const heritageGallery = territorial
-    ? (ev.localContext.heritagePlaces ?? []).map((h) => ({ url: h.imageUrl, alt: h.name, roleHint: "gallery_item", provenance: P("wikidata", `Wikimedia Commons — ${h.commonsFile}`, "extracted_community", `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(h.commonsFile.replace(/ /g, "_"))}`) }))
-    : [];
-  const gallery = [...siteGallery, ...heritageGallery.filter((h) => !siteGallery.some((g) => g.url === h.url))].slice(0, 12) as typeof siteGallery;
+  const gallery = siteGallery;
   const appName = shortAppName(
     restoreSpelling(shortAppName(e.kind === "public_body" && e.city ? e.city : e.displayName), [
       ev.communityData.wikipediaSummary,
@@ -537,8 +533,8 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
       logoUrl,
       logoProvenance,
       iconUrl,
-      heroImageUrl: hero?.url ?? (territorial ? ev.communityData.wikipediaImage : undefined),
-      heroProvenance: hero?.provenance ?? (territorial && ev.communityData.wikipediaImage ? P("wikipedia", "Wikimedia Commons", "extracted_community", ev.communityData.wikipediaUrl) : undefined),
+      heroImageUrl: hero?.url,
+      heroProvenance: hero?.provenance,
       galleryUrls: gallery.map((g) => g.url),
       monogramText: initials,
       isNoBrandRescue: isNoBrandRescue && !logo,
@@ -556,8 +552,8 @@ export async function generateBlueprint(ev: DiscoveryEvidence, opts: GenerateOpt
   };
 
   let bp: AppBlueprint = { ...draft, personalizationScore: computeScore(draft, ev) };
-  emit("Illustration libre de droits", "Assignation d'images HD par rubrique et par fiche");
-  bp = await illustrateBlueprint(bp, ev, { allowRemoteLookup: opts.allowRemoteLookup });
+  emit("Images du site officiel", "Seules les images du domaine officiel sont conservées");
+  bp = await illustrateBlueprint(bp, ev);
   bp = { ...bp, personalizationScore: computeScore(bp, ev) };
 
   if (opts.useLlm !== false && isLlmEnabled()) {
