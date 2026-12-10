@@ -13,6 +13,7 @@ import type { ContentBlockSpec, SectionItem } from "@/schemas/blueprint";
 import type { DiscoveryEvidence, Provenance } from "@/schemas/evidence";
 import { foldText, nowIso } from "@/lib/http";
 import type { BusinessCategory, BusinessProfile } from "./profiles";
+import { pickVariant } from "./personalization-engine";
 
 const P = (sourceType: string, sourceLabel: string, confidence: Provenance["confidence"], sourceUrl?: string): Provenance => ({
   sourceType,
@@ -153,12 +154,16 @@ export function composeMunicipalityServices(args: {
   hours?: { lines: string[]; prov: Provenance };
   phone?: { value: string; prov: Provenance };
   addressForm: "vous" | "tu" | "neutral";
+  seed?: number;
 }): SectionItem[] {
-  const { ev, appName, hours, phone } = args;
+  const { ev, appName, hours, phone, addressForm } = args;
+  const seed = args.seed ?? 0;
   const e = ev.entity;
+  const city = e.city ?? appName;
   const siteUrl = ev.webData.officialUrl;
   const email = ev.officialData.email ?? ev.webData.emailWeb;
   const items: SectionItem[] = [];
+  const tu = addressForm === "tu";
 
   // 1. Accueil & horaires officiels (épinglé en tête)
   const accueilMd = [
@@ -167,8 +172,9 @@ export function composeMunicipalityServices(args: {
     phone ? `- **Téléphone** : [${phone.value}](tel:${phone.value.replace(/\s+/g, "")})` : undefined,
     email ? `- **Courriel** : ${email}` : undefined,
     siteUrl ? `- **Site officiel** : [Consulter le portail](${siteUrl})` : undefined,
+    e.population ? `- **Commune** : ${city} (${e.population.toLocaleString("fr-FR")} habitants)` : undefined,
     hours?.lines.length ? `\n## Horaires d'ouverture\n${hours.lines.map((h) => `- ${h}`).join("\n")}` : undefined,
-    `\n## Conseils pratiques\n- Préparez vos pièces justificatives avant de vous présenter au guichet.\n- Pour les titres d'identité (CNI / passeport), effectuez d'abord votre pré-demande en ligne sur ANTS.`,
+    `\n## Conseils pratiques\n- ${tu ? "Prépare tes pièces justificatives avant de passer au guichet." : "Préparez vos pièces justificatives avant de vous présenter au guichet."}\n- Pour les titres d'identité (CNI / passeport), effectuez d'abord votre pré-demande en ligne sur ANTS.`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -181,9 +187,20 @@ export function composeMunicipalityServices(args: {
     .filter(Boolean)
     .join(" · ");
 
+  const accueilTitle = pickVariant(
+    [
+      `Accueil, horaires & contacts — ${city}`,
+      `Guichet de la mairie & horaires (${city})`,
+      `Contacter la mairie de ${city}`,
+      `Horaires et accueil du public — ${city}`,
+    ] as const,
+    seed,
+    1,
+  );
+
   items.push({
-    title: `Accueil, horaires & contacts — Mairie de ${e.city ?? appName}`,
-    summary: accueilQuote || `Informations officielles d'accueil de la mairie de ${e.city ?? appName}.`,
+    title: accueilTitle,
+    summary: accueilQuote || `Informations officielles d'accueil de la mairie de ${city}.`,
     bodyMarkdown: accueilMd,
     pinned: true,
     blocks: buildArticleBlocks({ quote: accueilQuote || undefined, bodyMarkdown: accueilMd }),
@@ -191,38 +208,76 @@ export function composeMunicipalityServices(args: {
     provenance: hours?.prov ?? phone?.prov ?? P("service_public", "Annuaire Service Public", "verified_official", "https://lannuaire.service-public.fr"),
   });
 
-  // 2. Carte d'identité & Passeport (fusionne la page crawlée si présente)
+  // 2. Pages réellement crawlées sur le site de la mairie (hors thèmes déjà couverts ci-dessous)
+  const homeTitle = ev.webData.pagesSummary.find((p) => p.role === "home")?.title;
+  const coveredUrls = new Set<string>();
   const cniPage = findCrawledPage(ev, /carte.?d.?identit|passeport|titre|cni/i);
+  const civilPage = findCrawledPage(ev, /etat.?civil|naissance|mariage|pacs|deces|demarche/i);
+  const pluPage = findCrawledPage(ev, /\bplu\b|urbanisme|permis|cadastre|travaux|amenagement/i);
+  const partPage = findCrawledPage(ev, /participati|election|vote|citoyen|jeune|ecole|scolaire/i);
+  const marchesPage = findCrawledPage(ev, /marche|public|subvention|association|salle|economi/i);
+  for (const p of [cniPage, civilPage, pluPage, partPage, marchesPage]) if (p) coveredUrls.add(p.url);
+
+  const extraLocalPages = ev.webData.pagesSummary.filter(
+    (p) =>
+      p.role !== "home" &&
+      p.role !== "contact" &&
+      p.role !== "about" &&
+      !coveredUrls.has(p.url) &&
+      p.textExcerpt.length > 120 &&
+      !/mentions|cookies|confidentialite|plan-du-site/i.test(p.url),
+  );
+  for (const p of extraLocalPages.slice(0, 2)) {
+    const cleaned = cleanExcerpt(sanitizeWebText(p.textExcerpt, appName), 1100);
+    const title = deriveOfferPageTitle(p, { homeTitle, appName, fallback: `Service de ${city}`, cleanedText: cleaned });
+    const first = cleaned.split(/(?<=[.!?])\s/)[0] ?? "";
+    const bodyMd = [`## ${title}`, cleaned, `[Consulter sur le site de ${city}](${p.url})`].join("\n\n");
+    items.push({
+      title,
+      summary: first.slice(0, 150) || title,
+      bodyMarkdown: bodyMd,
+      blocks: buildArticleBlocks({ quote: first.length >= 25 ? first.slice(0, 180) : undefined, bodyMarkdown: bodyMd }),
+      provenance: P("website", `Site officiel de ${city}`, "extracted_web", p.url),
+    });
+  }
+
+  // 3. Carte d'identité & Passeport (fusionne la page crawlée si présente)
   const cniMd = [
-    cniPage ? `## Informations locales de la mairie\n${cleanExcerpt(sanitizeWebText(cniPage.textExcerpt, appName), 900)}` : undefined,
+    cniPage ? `## Informations locales de ${city}\n${cleanExcerpt(sanitizeWebText(cniPage.textExcerpt, appName), 900)}` : undefined,
     `## Étapes de la démarche\n- **1. Pré-demande en ligne** : créez votre dossier sur [ants.gouv.fr](https://ants.gouv.fr) pour gagner du temps au guichet.\n- **2. Pièces à préparer** : photo d'identité récente (< 6 mois, norme ISO), justificatif de domicile de moins d'un an, ancien titre (ou déclaration de perte/vol) et timbre fiscal (gratuit pour une 1re CNI ou un renouvellement, 86 € pour un passeport majeur).\n- **3. Dépôt & prise d'empreintes** : présentez-vous en mairie avec votre numéro de pré-demande.`,
-    phone ? `\n## Prendre rendez-vous\nContactez le standard de la mairie au **${phone.value}** avant votre déplacement.` : undefined,
+    phone ? `\n## Prendre rendez-vous\nContactez le standard de ${city} au **${phone.value}** avant votre déplacement.` : undefined,
   ]
     .filter(Boolean)
     .join("\n\n");
 
   items.push({
-    title: "Carte d'identité & passeport biométrique",
+    title: pickVariant(["Carte d'identité & passeport biométrique", "Titres d'identité (CNI & passeport)", `Renouveler sa CNI ou son passeport à ${city}`] as const, seed, 2),
     summary: "Pré-demande ANTS, pièces justificatives et prise de rendez-vous en mairie.",
     bodyMarkdown: cniMd,
     blocks: buildArticleBlocks({
-      quote: "Gagnez du temps au guichet en préparant votre pré-demande sur ants.gouv.fr avant votre passage.",
+      quote: pickVariant(
+        [
+          "Gagnez du temps au guichet en préparant votre pré-demande sur ants.gouv.fr avant votre passage.",
+          `Pensez au rendez-vous préalable en mairie de ${city} après votre pré-demande ANTS.`,
+        ] as const,
+        seed,
+        3,
+      ),
       bodyMarkdown: cniMd,
     }),
     provenance: cniPage ? P("website", "Site officiel de la mairie", "extracted_web", cniPage.url) : P("service_public", "Service-Public.fr", "verified_official", "https://www.service-public.fr/particuliers/vosdroits/N358"),
   });
 
-  // 3. État civil
-  const civilPage = findCrawledPage(ev, /etat.?civil|naissance|mariage|pacs|deces|demarche/i);
+  // 4. État civil
   const civilMd = [
-    civilPage ? `## Service État civil de ${e.city ?? appName}\n${cleanExcerpt(sanitizeWebText(civilPage.textExcerpt, appName), 900)}` : undefined,
+    civilPage ? `## Service État civil de ${city}\n${cleanExcerpt(sanitizeWebText(civilPage.textExcerpt, appName), 900)}` : undefined,
     `## Actes et démarches courantes\n- **Acte de naissance, mariage ou décès** : demande gratuite en ligne sur service-public.fr ou directement au guichet.\n- **Mariage & PACS** : retrait du dossier en mairie au moins 1 à 2 mois avant la date souhaitée.\n- **Livret de famille & parrainage civil** : mise à jour gratuite sur présentation des pièces justificatives.`,
   ]
     .filter(Boolean)
     .join("\n\n");
 
   items.push({
-    title: "État civil : actes, mariage & PACS",
+    title: pickVariant(["État civil : actes, mariage & PACS", "Actes d'état civil & livret de famille", `État civil à ${city}`] as const, seed, 4),
     summary: "Actes de naissance, mariage, PACS, livret de famille et démarches gratuites.",
     bodyMarkdown: civilMd,
     blocks: buildArticleBlocks({
@@ -232,37 +287,35 @@ export function composeMunicipalityServices(args: {
     provenance: civilPage ? P("website", "Site officiel de la mairie", "extracted_web", civilPage.url) : P("service_public", "Service-Public.fr", "verified_official", "https://www.service-public.fr/particuliers/vosdroits/N359"),
   });
 
-  // 4. Urbanisme & PLU (fusionne la page PLU crawlée si trouvée)
-  const pluPage = findCrawledPage(ev, /\bplu\b|urbanisme|permis|cadastre|travaux|amenagement/i);
+  // 5. Urbanisme & PLU (fusionne la page PLU crawlée si trouvée)
   const pluMd = [
-    pluPage ? `## Plan Local d'Urbanisme (PLU) — ${e.city ?? appName}\n${cleanExcerpt(sanitizeWebText(pluPage.textExcerpt, appName), 1000)}` : undefined,
+    pluPage ? `## Plan Local d'Urbanisme (PLU) — ${city}\n${cleanExcerpt(sanitizeWebText(pluPage.textExcerpt, appName), 1000)}` : undefined,
     `## Autorisations de travaux\n- **Déclaration préalable (DP)** : ravalement, clôture, abri de jardin > 5 m², modification de façade ou toiture.\n- **Permis de construire** : construction neuve ou extension importante.\n- **Certificat d'urbanisme** : vérifier la constructibilité et les règles applicables à une parcelle avant un achat.`,
   ]
     .filter(Boolean)
     .join("\n\n");
 
   items.push({
-    title: "Urbanisme, PLU & autorisations de travaux",
+    title: pickVariant(["Urbanisme, PLU & autorisations de travaux", `Urbanisme & travaux à ${city}`, "Permis de construire, DP & PLU"] as const, seed, 5),
     summary: "Règles d'urbanisme, Plan Local d'Urbanisme, déclaration préalable et permis de construire.",
     bodyMarkdown: pluMd,
     blocks: buildArticleBlocks({
-      quote: "Vérifiez le zonage du PLU et déposez votre dossier d'urbanisme avant tout début de chantier.",
+      quote: `Vérifiez le zonage du PLU de ${city} et déposez votre dossier d'urbanisme avant tout début de chantier.`,
       bodyMarkdown: pluMd,
     }),
     provenance: pluPage ? P("website", "Site officiel (Urbanisme / PLU)", "extracted_web", pluPage.url) : P("service_public", "Service-Public.fr", "verified_official", "https://www.service-public.fr/particuliers/vosdroits/N319"),
   });
 
-  // 5. Citoyenneté, élections & jeunesse
-  const partPage = findCrawledPage(ev, /participati|election|vote|citoyen|jeune|ecole|scolaire/i);
+  // 6. Citoyenneté, élections & jeunesse
   const citoyenMd = [
-    partPage ? `## Vie citoyenne à ${e.city ?? appName}\n${cleanExcerpt(sanitizeWebText(partPage.textExcerpt, appName), 900)}` : undefined,
+    partPage ? `## Vie citoyenne à ${city}\n${cleanExcerpt(sanitizeWebText(partPage.textExcerpt, appName), 900)}` : undefined,
     `## Vos démarches citoyennes\n- **Inscription sur les listes électorales** : possible toute l'année en mairie ou sur service-public.fr (pièce d'identité + justificatif de domicile).\n- **Recensement citoyen (16 ans)** : obligatoire dans les 3 mois suivant le 16e anniversaire, indispensable pour la JDC et le baccalauréat.\n- **Vie scolaire & périscolaire** : inscriptions, cantine et accueil de loisirs auprès du guichet famille.`,
   ]
     .filter(Boolean)
     .join("\n\n");
 
   items.push({
-    title: "Citoyenneté, élections & vie scolaire",
+    title: pickVariant(["Citoyenneté, élections & vie scolaire", `Élections, école & jeunesse à ${city}`, "Inscriptions scolaires & citoyenneté"] as const, seed, 6),
     summary: "Listes électorales, recensement citoyen à 16 ans, inscriptions scolaires et participation.",
     bodyMarkdown: citoyenMd,
     blocks: buildArticleBlocks({
@@ -272,8 +325,7 @@ export function composeMunicipalityServices(args: {
     provenance: partPage ? P("website", "Site officiel de la mairie", "extracted_web", partPage.url) : P("service_public", "Service-Public.fr", "verified_official", "https://www.service-public.fr/particuliers/vosdroits/N19810"),
   });
 
-  // 6. Marchés publics / vie économique & associative
-  const marchesPage = findCrawledPage(ev, /marche|public|subvention|association|salle|economi/i);
+  // 7. Marchés publics / vie économique & associative
   const assocMd = [
     marchesPage ? `## Informations de la commune\n${cleanExcerpt(sanitizeWebText(marchesPage.textExcerpt, appName), 950)}` : undefined,
     `## Vie associative & marchés publics\n- **Associations locales** : demande de subvention annuelle, réservation d'équipement municipal ou autorisation de buvette.\n- **Entreprises & fournisseurs** : consultation des avis d'appels publics à la concurrence et dossiers de consultation.`,
@@ -282,7 +334,7 @@ export function composeMunicipalityServices(args: {
     .join("\n\n");
 
   items.push({
-    title: marchesPage ? "Marchés publics & vie associative" : "Associations, salles & démarches pro",
+    title: marchesPage ? "Marchés publics & vie associative" : pickVariant(["Associations, salles & démarches pro", `Vie associative & salles à ${city}`] as const, seed, 7),
     summary: "Subventions, réservations de salles municipales et consultation des marchés publics.",
     bodyMarkdown: assocMd,
     blocks: buildArticleBlocks({ bodyMarkdown: assocMd }),
@@ -383,8 +435,13 @@ export function composeRichFaq(args: {
   phone?: { value: string; prov: Provenance };
   email?: string;
   offerTitles?: string[];
+  seed?: number;
+  addressForm?: "vous" | "tu" | "neutral";
+  specialtyLabel?: string;
 }): SectionItem[] {
   const { ev, appName, category, hours, phone, email, offerTitles } = args;
+  const seed = args.seed ?? 0;
+  const tu = args.addressForm === "tu";
   const e = ev.entity;
   const items: SectionItem[] = [];
 
@@ -403,13 +460,23 @@ export function composeRichFaq(args: {
     const body = [
       `## Horaires d'ouverture de ${appName}`,
       hours.lines.map((l) => `- ${l}`).join("\n"),
-      phone ? `\nAvant de vous déplacer, vous pouvez vérifier une disponibilité ou prendre rendez-vous au **${phone.value}**.` : "",
+      phone ? `\n${tu ? `Avant de passer, vérifie une disponibilité au **${phone.value}**.` : `Avant de vous déplacer, vous pouvez vérifier une disponibilité ou prendre rendez-vous au **${phone.value}**.`}` : "",
       e.address ? `\n**Adresse d'accueil** : ${e.address}.` : "",
     ]
       .filter(Boolean)
       .join("\n");
+    const qHours = pickVariant(
+      [
+        `À quels horaires ${appName} est-il ouvert ?`,
+        `Quels sont les créneaux d'accueil de ${appName} ?`,
+        "Quels sont les horaires d'ouverture ?",
+        `Quand se rendre chez ${appName} ?`,
+      ] as const,
+      seed,
+      10,
+    );
     items.push({
-      title: "Quels sont les horaires d'ouverture et les meilleurs créneaux ?",
+      title: qHours,
       summary: hours.lines.join(" · ").slice(0, 150),
       bodyMarkdown: body,
       blocks: buildArticleBlocks({ quote: hours.lines[0], bodyMarkdown: body }),
@@ -422,13 +489,22 @@ export function composeRichFaq(args: {
     const body = [
       `## Localisation et accès`,
       `**Adresse** : ${e.address}.`,
-      e.coordinates ? `Utilisez l'onglet **Nous trouver** / **Carte** de l'application pour lancer l'itinéraire GPS en un tap depuis votre position.` : "",
+      e.coordinates ? `${tu ? "Ouvre" : "Utilisez"} l'onglet carte de l'application pour lancer l'itinéraire GPS en un tap.` : "",
       parkings.length ? `\n## Stationnement à proximité\n${parkings.map((p) => `- ${p.name}${p.address ? ` (${p.address})` : ""}`).join("\n")}` : "",
     ]
       .filter(Boolean)
       .join("\n");
+    const qPlace = pickVariant(
+      [
+        `Où se situe ${appName} et comment y accéder ?`,
+        `Comment se rendre chez ${appName}${e.city ? ` (${e.city})` : ""} ?`,
+        `Quelle est l'adresse exacte de ${appName} ?`,
+      ] as const,
+      seed,
+      11,
+    );
     items.push({
-      title: "Où se situe l'établissement et comment y accéder ?",
+      title: qPlace,
       summary: e.address,
       bodyMarkdown: body,
       blocks: buildArticleBlocks({ quote: e.address, bodyMarkdown: body }),
@@ -443,12 +519,21 @@ export function composeRichFaq(args: {
       phone ? `- **Par téléphone** : [${phone.value}](tel:${phone.value.replace(/\s+/g, "")})` : undefined,
       mail ? `- **Par courriel** : [${mail}](mailto:${mail})` : undefined,
       ev.webData.officialUrl ? `- **Site internet** : [${ev.webData.officialUrl}](${ev.webData.officialUrl})` : undefined,
-      `\nVous pouvez également utiliser le formulaire dédié dans l'application pour adresser une demande structurée.`,
+      `\n${tu ? "Tu peux aussi passer" : "Vous pouvez également utiliser"} le formulaire dédié dans l'application pour adresser une demande structurée.`,
     ]
       .filter(Boolean)
       .join("\n");
+    const qContact = pickVariant(
+      [
+        `Comment joindre ${appName} directement ?`,
+        `Quel est le moyen le plus rapide pour contacter ${appName} ?`,
+        `Comment contacter l'équipe de ${appName} ?`,
+      ] as const,
+      seed,
+      12,
+    );
     items.push({
-      title: `Comment contacter ${appName} rapidement ?`,
+      title: qContact,
       summary: [phone?.value, mail].filter(Boolean).join(" · "),
       bodyMarkdown: body,
       blocks: buildArticleBlocks({ quote: phone ? `Téléphone : ${phone.value}` : mail, bodyMarkdown: body }),
@@ -459,7 +544,7 @@ export function composeRichFaq(args: {
   if (category === "municipality") {
     items.push(
       {
-        title: "Comment effectuer une demande de carte d'identité ou de passeport ?",
+        title: pickVariant(["Comment demander une carte d'identité ou un passeport ?", `Où faire sa carte d'identité à ${e.city ?? appName} ?`] as const, seed, 13),
         summary: "Pré-demande ANTS, pièces justificatives et dépôt en mairie.",
         bodyMarkdown:
           "## Étapes à suivre\n- Réalisez votre pré-demande gratuite sur **ants.gouv.fr**.\n- Rassemblez votre justificatif de domicile (< 1 an), une photo d'identité conforme et l'ancien titre.\n- Déposez votre dossier au guichet de la mairie aux horaires d'ouverture.",
@@ -471,14 +556,14 @@ export function composeRichFaq(args: {
         provenance: P("service_public", "Service-Public.fr", "verified_official", "https://www.service-public.fr"),
       },
       {
-        title: "Comment signaler un problème sur la voie publique ?",
+        title: pickVariant([`Comment signaler un problème à ${e.city ?? appName} ?`, "Voirie, éclairage, propreté : comment alerter la mairie ?"] as const, seed, 14),
         summary: "Voirie, éclairage public, propreté ou espaces verts directement depuis l'app.",
         bodyMarkdown:
-          "## Signalement citoyen en 1 minute\nOuvrez la rubrique **Signaler un problème** dans le menu ou depuis l'écran d'accueil, précisez la catégorie (voirie, éclairage, propreté, eau), indiquez l'adresse exacte et décrivez la situation pour que les services techniques interviennent rapidement.",
+          "## Signalement citoyen en 1 minute\nOuvrez la rubrique de signalement dans le menu ou depuis l'écran d'accueil, précisez la catégorie (voirie, éclairage, propreté, eau), indiquez l'adresse exacte et décrivez la situation pour que les services techniques interviennent rapidement.",
         blocks: buildArticleBlocks({
-          quote: "Utilisez la rubrique « Signaler un problème » pour transmettre un incident aux services municipaux.",
+          quote: "Transmettez un incident aux services municipaux en quelques secondes depuis l'app.",
           bodyMarkdown:
-            "## Signalement citoyen en 1 minute\nOuvrez la rubrique **Signaler un problème** dans le menu ou depuis l'écran d'accueil, précisez la catégorie (voirie, éclairage, propreté, eau), indiquez l'adresse exacte et décrivez la situation pour que les services techniques interviennent rapidement.",
+            "## Signalement citoyen en 1 minute\nOuvrez la rubrique de signalement dans le menu ou depuis l'écran d'accueil, précisez la catégorie (voirie, éclairage, propreté, eau), indiquez l'adresse exacte et décrivez la situation pour que les services techniques interviennent rapidement.",
         }),
         provenance: P("ai", "Guide pratique citoyen — à valider", "inferred_ai"),
       },
@@ -494,8 +579,17 @@ export function composeRichFaq(args: {
       ]
         .filter(Boolean)
         .join("\n");
+      const qOffer = pickVariant(
+        [
+          `Que propose ${appName}${args.specialtyLabel ? ` (${args.specialtyLabel.toLowerCase()})` : ""} ?`,
+          `Quels sont les services et spécialités de ${appName} ?`,
+          `Dans quels domaines ${appName} intervient-il ?`,
+        ] as const,
+        seed,
+        15,
+      );
       items.push({
-        title: `Quelles prestations propose ${appName} ?`,
+        title: qOffer,
         summary: cleanOffers.slice(0, 3).join(" · ") || ev.webData.description?.slice(0, 140),
         bodyMarkdown: offerBody,
         blocks: buildArticleBlocks({ quote: ev.webData.description?.slice(0, 180) ?? cleanOffers.join(" · "), bodyMarkdown: offerBody }),
@@ -520,19 +614,25 @@ export function composeRichFaq(args: {
       });
     }
 
+    const isBookingSector = ["restaurant", "hotel_tourism", "beauty_wellness", "health"].includes(category);
     const quoteBody = [
       `## Préparer votre demande efficacement`,
-      `- Précisez la nature du besoin (${cleanOffers.slice(0, 3).join(", ") || e.nafLabel || "installation, rénovation ou dépannage"}).`,
-      `- Indiquez la commune du chantier${e.city ? ` (secteur ${e.city} et alentours)` : ""} et vos disponibilités.`,
-      phone ? `\nPour une demande urgente, joignez directement le standard au **${phone.value}**.` : undefined,
+      `- Précisez la nature du besoin (${cleanOffers.slice(0, 3).join(", ") || e.nafLabel || args.specialtyLabel || "votre demande"}).`,
+      e.city ? `- Secteur principal : **${e.city}**${e.department ? ` (${e.department})` : ""} et alentours.` : undefined,
+      phone ? `\nPour une réponse immédiate, joignez directement le standard au **${phone.value}**.` : undefined,
     ]
       .filter(Boolean)
       .join("\n");
     items.push({
-      title: `Comment obtenir un devis auprès de ${appName} ?`,
-      summary: "Étapes pour préparer votre demande de devis ou d'intervention.",
+      title: isBookingSector
+        ? `Comment réserver ou prendre rendez-vous chez ${appName} ?`
+        : pickVariant([`Comment obtenir un devis auprès de ${appName} ?`, `Comment préparer votre projet avec ${appName} ?`] as const, seed, 16),
+      summary: isBookingSector ? "Réservation et prise de rendez-vous en quelques instants." : "Étapes pour préparer votre demande de devis ou d'intervention.",
       bodyMarkdown: quoteBody,
-      blocks: buildArticleBlocks({ quote: "Décrivez votre besoin et votre commune pour une réponse adaptée.", bodyMarkdown: quoteBody }),
+      blocks: buildArticleBlocks({
+        quote: isBookingSector ? `Réservez facilement depuis l'app ${appName}.` : `Décrivez votre besoin${e.city ? ` à ${e.city}` : ""} pour une réponse adaptée.`,
+        bodyMarkdown: quoteBody,
+      }),
       provenance: P("ai", "Guide pratique client — à valider", "inferred_ai"),
     });
   }
@@ -587,8 +687,9 @@ export function composeCouncilItems(ev: DiscoveryEvidence, appName: string): Sec
 /**
  * Construit les fiches enrichies pour la page `À propos`.
  */
-export function composeAboutItems(ev: DiscoveryEvidence, appName: string, opts: { territorial?: boolean } = {}): SectionItem[] {
+export function composeAboutItems(ev: DiscoveryEvidence, appName: string, opts: { territorial?: boolean; seed?: number } = {}): SectionItem[] {
   const e = ev.entity;
+  const seed = opts.seed ?? 0;
   const items: SectionItem[] = [];
   const aboutPage = ev.webData.pagesSummary.find((p) => p.role === "about" || /\/(a-propos|about|qui-sommes)/i.test(p.url));
   const cleanedAbout = aboutPage ? cleanExcerpt(sanitizeWebText(aboutPage.textExcerpt, appName), 1400) : undefined;
@@ -619,8 +720,14 @@ export function composeAboutItems(ev: DiscoveryEvidence, appName: string, opts: 
           ? P("website", "Site officiel & Wikipédia", "extracted_web", ev.webData.officialUrl ?? ev.communityData.wikipediaUrl)
           : P("website", "Site officiel", "extracted_web", aboutPage?.url ?? ev.webData.officialUrl);
 
+    const city = e.city ?? appName;
+    const introTitle =
+      e.kind === "public_body"
+        ? pickVariant([`Bienvenue à ${city}`, `${city} en un coup d'œil`, `À la découverte de ${city}`] as const, seed, 20)
+        : pickVariant([`Découvrir ${appName}`, `À la rencontre de ${appName}`, `L'histoire de ${appName}`] as const, seed, 20);
+
     items.push({
-      title: e.kind === "public_body" ? `Bienvenue à ${e.city ?? appName}` : `Découvrir ${appName}`,
+      title: introTitle,
       summary: firstSentence.slice(0, 160),
       bodyMarkdown: bodyWithoutDuplicateLead,
       blocks: buildArticleBlocks({ quote: firstSentence, bodyMarkdown: bodyWithoutDuplicateLead }),
@@ -644,7 +751,7 @@ export function composeAboutItems(ev: DiscoveryEvidence, appName: string, opts: 
 
   if (factsMd) {
     items.push({
-      title: "Fiche d'identité officielle",
+      title: pickVariant(["Fiche d'identité officielle", "Repères officiels", `L'essentiel sur ${appName}`] as const, seed, 21),
       summary: [e.legalName, e.city, e.population ? `${e.population.toLocaleString("fr-FR")} hab.` : undefined].filter(Boolean).join(" · "),
       bodyMarkdown: factsMd,
       blocks: buildArticleBlocks({ bodyMarkdown: factsMd }),

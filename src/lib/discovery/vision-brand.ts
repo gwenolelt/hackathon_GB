@@ -96,12 +96,38 @@ export function toGbRegister(aesthetic: string, fallback: string): string {
   return map[aesthetic] ?? fallback;
 }
 
-/** Polices GoodBarber : on garde la police du site si elle est une Google Font connue, sinon celle du profil. */
-const GOOGLE_FONTS = /^(Inter|Roboto|Open Sans|Lato|Montserrat|Poppins|Raleway|Nunito|Playfair Display|Lora|Merriweather|Oswald|Source Sans 3|Source Sans Pro|Work Sans|DM Sans|DM Serif Display|Fraunces|Cormorant Garamond|Libre Baskerville|Bebas Neue|Abril Fatface|Plus Jakarta Sans|Manrope|Rubik|Karla|Mulish|Quicksand|PT Sans|PT Serif|Noto Sans|Noto Serif|Barlow|Josefin Sans|Archivo|Outfit|Urbanist|Figtree|Space Grotesk|Libre Franklin|Crimson Text|EB Garamond|Cabin|Hind|Titillium Web|Ubuntu|Fira Sans|Arimo|Heebo|Kanit|Prompt|Sora|Lexend|Jost|Syne|Marcellus|Cinzel|Pacifico|Caveat|Dancing Script|Comfortaa)$/i;
+/** Polices GoodBarber : on garde la police du site (Google Font directe ou équivalent typographique le plus proche). */
+const GOOGLE_FONTS = /^(Inter|Roboto|Open Sans|Lato|Montserrat|Poppins|Raleway|Nunito|Playfair Display|Lora|Merriweather|Oswald|Source Sans 3|Source Sans Pro|Work Sans|DM Sans|DM Serif Display|Fraunces|Cormorant Garamond|Cormorant|Libre Baskerville|Bebas Neue|Abril Fatface|Plus Jakarta Sans|Manrope|Rubik|Karla|Mulish|Quicksand|PT Sans|PT Serif|Noto Sans|Noto Serif|Barlow|Josefin Sans|Archivo|Outfit|Urbanist|Figtree|Space Grotesk|Libre Franklin|Crimson Text|EB Garamond|Cabin|Hind|Titillium Web|Ubuntu|Fira Sans|Arimo|Heebo|Kanit|Prompt|Sora|Lexend|Lexend Deca|Jost|Syne|Marcellus|Cinzel|Pacifico|Caveat|Dancing Script|Comfortaa|Spectral|Bitter|IBM Plex Sans|IBM Plex Serif|Bricolage Grotesque|Instrument Sans|Instrument Serif|Geist|Albert Sans|Onest|Red Hat Display|Exo 2|Chakra Petch|Vollkorn|Atkinson Hyperlegible|Public Sans|Readex Pro|Be Vietnam Pro|Commissioner|Epilogue)$/i;
+
+const IGNORED_DETECTED_FONTS = /icon|awesome|material|glyph|symbol|emoji|noto\s+sans\s+(?:jp|kr|sc|tc|hk)/i;
+
+const PROPRIETARY_FONT_EQUIVALENTS: Array<[RegExp, string]> = [
+  [/^marianne$/i, "Plus Jakarta Sans"],
+  [/^(?:market\s*pro|gotham|proxima\s*nova|avenir(?:\s*next)?|futura|century\s*gothic| Brandon\s*grotesque|gilmer)$/i, "Montserrat"],
+  [/^(?:circular(?:\s*std)?|satoshi|general\s*sans|gilroy|euclid\s*circular|graphik)$/i, "DM Sans"],
+  [/^(?:clash\s*display|cabinet\s*grotesk|neue\s*machina)$/i, "Space Grotesk"],
+  [/^(?:helvetica(?:\s*neue)?|sf\s*pro(?:\s*display|\s*text)?|segoe\s*ui|arial)$/i, "Inter"],
+  [/^(?:georgia|times(?:\s*new\s*roman)?|garamond|minion\s*pro|caslon|baskerville)$/i, "Lora"],
+];
+
+function mapDetectedFontToGoodBarber(rawFont: string): string | undefined {
+  const clean = rawFont
+    .replace(/["']/g, "")
+    .replace(/[-_](?:regular|bold|medium|semibold|light|black|italic|roman|book| variable).*$/i, "")
+    .trim();
+  if (!clean || IGNORED_DETECTED_FONTS.test(clean)) return undefined;
+  if (GOOGLE_FONTS.test(clean)) return clean;
+  const eq = PROPRIETARY_FONT_EQUIVALENTS.find(([re]) => re.test(clean));
+  return eq?.[1];
+}
 
 export function chooseFonts(detected: string[], profileHeading: string, profileBody: string): { heading: string; body: string; fromSite: boolean } {
-  const known = detected.map((f) => f.replace(/["']/g, "").trim()).filter((f) => GOOGLE_FONTS.test(f));
-  if (known.length >= 2) return { heading: known[0], body: known[1], fromSite: true };
-  if (known.length === 1) return { heading: known[0], body: SERIF.test(known[0]) ? profileBody : known[0], fromSite: true };
+  const mapped: string[] = [];
+  for (const f of detected) {
+    const m = mapDetectedFontToGoodBarber(f);
+    if (m && !mapped.some((x) => x.toLowerCase() === m.toLowerCase())) mapped.push(m);
+  }
+  if (mapped.length >= 2) return { heading: mapped[0], body: mapped[1], fromSite: true };
+  if (mapped.length === 1) return { heading: mapped[0], body: SERIF.test(mapped[0]) ? profileBody : mapped[0], fromSite: true };
   return { heading: profileHeading.split(",")[0].trim(), body: profileBody, fromSite: false };
 }

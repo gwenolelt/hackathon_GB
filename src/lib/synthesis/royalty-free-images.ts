@@ -22,7 +22,7 @@ export interface StockPhoto {
   pageUrl?: string;
 }
 
-export const EXCLUDED_COMMONS = /map|carte|blason|coat[_ -]?of[_ -]?arms|armoiries|flag|drapeau|logo|diagram|\bplan\b|signature|texte|pdf|scan|chart|graph|icon|microform|\bsols\b|\bhydro\b|occupation|geol|ortho|cadastre|insee|^\d{5}[-_]|recensement|population|pyramide|election|statisti|querelle|inventaires|cimetiere|cemetery|tombe|grave|crucifix|calvaire|vierge|madone|saint[-_ ]|sainte[-_ ]|chapelle|retable|autel|statue/i;
+export const EXCLUDED_COMMONS = /map|carte|blason|coat[_ -]?of[_ -]?arms|armoiries|flag|drapeau|logo|diagram|\bplan\b|signature|texte|pdf|scan|chart|graph|icon|microform|btv1b|pill[_ -]?organizer|hanging[_ -]?organizer|vitamins?|medicines?|reisenberg|\bsols\b|\bhydro\b|occupation|geol|ortho|cadastre|insee|^\d{5}[-_]|recensement|population|pyramide|election|statisti|querelle|inventaires|cimetiere|cemetery|tombe|grave|crucifix|calvaire|vierge|madone|saint[-_ ]|sainte[-_ ]|chapelle|retable|autel|statue/i;
 
 function cleanWikimediaUrl(raw: string): string {
   try {
@@ -435,9 +435,12 @@ export async function illustrateBlueprint(
       ].filter(Boolean);
     } else if (sitePhotoCount < 2) {
       const sectorKeys = resolveSectorCatalogKeys(category, ev);
+      const rawHint = foldText(`${ev.entity.nafLabel ?? ""} ${ev.entity.displayName}`);
       if (sectorKeys.includes("plomberie_chauffage")) queries = ["heat pump installation residential", "modern bathroom shower renovation"];
       else if (sectorKeys.includes("electricite_habitat")) queries = ["electrical distribution panel residential"];
-      else queries = [bp.businessLabel];
+      else if (/\b(?:ferr(?:y|ies)|maritime|transports? par eau|navire)\b/.test(rawHint)) queries = ["passenger ferry ship sea", "ferry port harbor"];
+      else if (bp.businessLabel !== "Activité locale") queries = [bp.businessLabel];
+      else if (ev.entity.nafLabel) queries = [ev.entity.nafLabel];
     }
     if (queries.length) commonsExtra = await searchWikimediaPhotos(queries, 8);
   }

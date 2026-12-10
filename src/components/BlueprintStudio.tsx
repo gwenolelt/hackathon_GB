@@ -81,6 +81,7 @@ export function BlueprintStudio({
             <p className="mt-1.5 text-[17px] text-ink-710">{bp.tagline}</p>
             <p className="mt-3 text-[14px] text-ink-600">
               {bp.businessLabel} · présence en ligne : {(PRESENCE_LABELS[bp.onlinePresenceLevel] ?? "").toLowerCase()}
+              {bp.goodbarberTarget.designSignature ? ` · ${bp.goodbarberTarget.designSignature}` : ""}
             </p>
           </div>
 

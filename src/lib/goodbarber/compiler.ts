@@ -16,9 +16,10 @@
  *  5. Une erreur d'outil ne casse rien : log structuré, 1 tentative d'auto-réparation, on continue.
  */
 import QRCode from "qrcode";
-import type { AppBlueprint, BlueprintSection, SectionItem } from "@/schemas/blueprint";
+import type { AppBlueprint, BlueprintSection, LayoutVariant, SectionItem } from "@/schemas/blueprint";
 import type { McpCallLog, ProvisioningEvent, ProvisioningPhase, ProvisioningReport } from "@/schemas/provisioning";
 import { isPublicHttps } from "@/lib/http";
+import { brandTokens, shortTabLabel } from "@/lib/synthesis/brand-tokens";
 import { BADGE_OR_PARTNER_LOGO } from "@/lib/discovery/asset-curator";
 import type { McpCaller, McpToolResult } from "./mcp-client";
 import { createWelcomePromoCode, isPublicApiConfigured } from "./public-api";
@@ -92,29 +93,56 @@ export function toRfc3339(input: string | undefined, fallbackHour = 10): string 
   return d.toISOString().replace(/\.\d{3}Z$/, "+00:00");
 }
 
-/** Associe les rôles de notre palette aux adresses « colors » lues (sans jamais inventer d'adresse). */
+/** Associe les rôles de notre palette aux adresses « colors » lues (style épuré moderne façon TripGlide : header clair, cartes blanches, barre flottante anthracite). */
 export function mapPaletteToAddresses(addresses: ChangeAddress[], bp: AppBlueprint): Array<{ address: ChangeAddress; value: string; role: string }> {
   const p = bp.brandDna.palette;
-  // Emplacements réels de la palette GoodBarber (lus via myapp_get_app, part palette) → rôle WCAG du Blueprint.
-  // Les éléments non listés (séparateurs, couleurs « basic », fonds transparents) gardent la valeur du look.
-  const known: Record<string, keyof typeof p> = {
-    "header.background": "primary",
-    "header.title": "textOnPrimary",
-    "main.color_1": "primary",
-    "main.color_2": "textPrimary",
-    "main.color_3": "textSecondary",
-    "main.color_4": "surface",
-    "app.background": "background",
-    "menu.background": "surface",
-    "menu.enabled": "primary",
-    "menu.disabled": "textSecondary",
-    "buttons.level1_text": "textOnPrimary",
-    "buttons.level1_background": "primary",
-    "buttons.level2_text": "primary",
-    "buttons.level3_text": "primary",
-    "button.text": "textOnPrimary",
-    "button.background": "primary",
+  const isLight = p.mode !== "dark";
+  const darkPill = "#181A1F";
+  const tk = brandTokens(bp);
+  // Teinte douce de la marque à la place du vert pâle #DFEDE6 hérité de certains starters (ex. École)
+  const neutral: Record<string, { value: string; role: string }> = {
+    "basic.color_2": { value: tk.soft, role: "surface" },
   };
+  const knownValue: Record<string, { value: string; role: string }> = isLight
+    ? {
+        ...neutral,
+        "header.background": { value: p.surface, role: "surface" },
+        "header.title": { value: p.textPrimary, role: "textPrimary" },
+        "main.color_1": { value: tk.accentText, role: "primary" },
+        "main.color_2": { value: p.textPrimary, role: "textPrimary" },
+        "main.color_3": { value: p.textSecondary, role: "textSecondary" },
+        "main.color_4": { value: p.surface, role: "surface" },
+        "app.background": { value: p.background, role: "background" },
+        "menu.background": { value: darkPill, role: "menuDark" },
+        "menu.enabled": { value: "#FFFFFF", role: "textOnDark" },
+        "menu.disabled": { value: tk.barInactive, role: "mutedOnDark" },
+        // Aplats = couleur RÉELLE du site (ex. jaune de marque) + texte contrasté ≥ 4.5:1
+        "buttons.level1_text": { value: tk.onFill, role: "textOnPrimary" },
+        "buttons.level1_background": { value: tk.fill, role: "primary" },
+        "buttons.level2_text": { value: p.textPrimary, role: "textPrimary" },
+        "buttons.level3_text": { value: tk.accentText, role: "primary" },
+        "button.text": { value: tk.onFill, role: "textOnPrimary" },
+        "button.background": { value: tk.fill, role: "primary" },
+      }
+    : {
+        ...neutral,
+        "header.background": { value: p.background, role: "background" },
+        "header.title": { value: p.textPrimary, role: "textPrimary" },
+        "main.color_1": { value: p.primary, role: "primary" },
+        "main.color_2": { value: p.textPrimary, role: "textPrimary" },
+        "main.color_3": { value: p.textSecondary, role: "textSecondary" },
+        "main.color_4": { value: p.surface, role: "surface" },
+        "app.background": { value: p.background, role: "background" },
+        "menu.background": { value: p.surface, role: "surface" },
+        "menu.enabled": { value: p.primary, role: "primary" },
+        "menu.disabled": { value: p.textSecondary, role: "textSecondary" },
+        "buttons.level1_text": { value: p.textOnPrimary, role: "textOnPrimary" },
+        "buttons.level1_background": { value: p.primary, role: "primary" },
+        "buttons.level2_text": { value: p.primary, role: "primary" },
+        "buttons.level3_text": { value: p.primary, role: "primary" },
+        "button.text": { value: p.textOnPrimary, role: "textOnPrimary" },
+        "button.background": { value: p.primary, role: "primary" },
+      };
   const rules: Array<[RegExp, string, string]> = [
     [/text on primary|on primary|button text|texte.*bouton|contrast/, p.textOnPrimary, "textOnPrimary"],
     [/secondary|secondaire/, p.secondary, "secondary"],
@@ -128,10 +156,9 @@ export function mapPaletteToAddresses(addresses: ChangeAddress[], bp: AppBluepri
   const out: Array<{ address: ChangeAddress; value: string; role: string }> = [];
   for (const a of addresses) {
     if (a.detail && !/^color$/.test(a.detail)) continue; // on ne touche ni opacité ni dégradé
-    if (a.item && known[a.item]) {
-      const role = known[a.item];
-      const value = p[role];
-      if (typeof value === "string") out.push({ address: a, value, role });
+    if (a.item && knownValue[a.item]) {
+      const mapped = knownValue[a.item];
+      out.push({ address: a, value: mapped.value, role: mapped.role });
       continue;
     }
     if (a.item && /^[a-z0-9_]+\.[a-z0-9_.]+$/i.test(a.item)) continue; // emplacement GoodBarber non cartographié : on ne devine pas
@@ -289,7 +316,10 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       proposal = await safeMcpCall("propose", "myapp_propose", { starter: bp.goodbarberTarget.starter, name: bp.appName, locale: "fr" });
       looks = proposal ? extractLooks(proposal) : [];
     }
-    const chosen = looks.find((l) => !l.register || l.register === bp.goodbarberTarget.register) ?? looks[0];
+    const matchingLooks = looks.filter((l) => !l.register || l.register === bp.goodbarberTarget.register);
+    const lookPool = matchingLooks.length ? matchingLooks : looks;
+    const lookSeed = [...`${bp.appName}|${bp.businessCategory}`].reduce((acc, ch) => ((acc * 31 + ch.charCodeAt(0)) >>> 0), 0);
+    const chosen = lookPool[lookSeed % Math.max(1, lookPool.length)];
     if (!chosen) {
       emit({ type: "phase", phase: "propose", status: "error", detail: "Aucun look proposé par GoodBarber" });
       warn("propose", "myapp_propose n'a renvoyé aucun theme id exploitable : création impossible sans deviner un ID (interdit).");
@@ -336,6 +366,33 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
   }
   const target: Record<string, unknown> = appId ? { app: appId } : { draft };
   const isDraft = !appId;
+  const tk = brandTokens(bp);
+
+  /**
+   * Retouche ciblée d'un emplacement GoodBarber : lit d'abord les adresses (`intent`), puis n'écrit QUE les adresses
+   * renvoyées par le serveur dont la valeur diffère (`desired` indexé par « item » ou « item|detail »). Jamais d'adresse devinée.
+   */
+  const restyle = async (phase: ProvisioningPhase, tgt: Record<string, unknown>, intent: string, desired: Record<string, unknown>): Promise<number> => {
+    if (isDraft) return 0;
+    const read = await safeMcpCall(phase, "myapp_get_app", { ...target, target: tgt, intent });
+    const addrs = read ? extractAddresses(read, intent) : [];
+    const changes: Array<Record<string, unknown>> = [];
+    for (const a of addrs) {
+      if (!a.item && !a.detail) continue;
+      const key = a.item ? (a.detail ? `${a.item}|${a.detail}` : a.item) : a.detail!;
+      const want = key in desired ? desired[key] : a.item && (a.detail === "color" || !a.detail) ? desired[a.item] : undefined;
+      if (want === undefined) continue;
+      if (JSON.stringify(a.value ?? null).toUpperCase() === JSON.stringify(want).toUpperCase()) continue;
+      changes.push({ intent, ...(a.role ? { role: a.role } : {}), ...(a.item ? { item: a.item } : {}), ...(a.detail ? { detail: a.detail } : {}), value: want });
+    }
+    let applied = 0;
+    for (const batch of chunkChanges(changes)) {
+      const r = await safeMcpCall(phase, "myapp_change", { ...target, target: tgt, changes: batch });
+      if (r) applied += batch.length;
+    }
+    counts.designChanges += applied;
+    return applied;
+  };
 
   /* ======================= 3. READ ======================= */
   emit({ type: "phase", phase: "read", status: "running" });
@@ -344,16 +401,19 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
   const homeBlocksRead = appRead ? extractHomeBlocks(appRead) : [];
   emit({ type: "phase", phase: "read", status: appRead ? "done" : "error", detail: `${pages.length} pages · ${homeBlocksRead.length} blocs Home lus` });
 
-  // App existante : les pages de démo du starter (non reprises par le Blueprint) et les doublons éventuels sont masqués — réversible,
-  // en brouillon jusqu'au Publish. Les blocs Home de démo sont traités à la recomposition de la Home.
+  // App existante : toutes les pages de démo du starter, les anciens dossiers fourre-tout et les pages d'un ancien type
+  // incompatible (ex. ancienne `about_page` du même nom qu'une section `articles`) sont masqués et retirés du menu.
   if (existingMode && appRead) {
-    const wanted = new Set([...bp.sections.map((x) => normalizeLabel(x.title)), ...(bp.customCodeIdea?.title ? [normalizeLabel(bp.customCodeIdea.title)] : [])]);
+    const wantedTypeByNorm = new Map<string, string | undefined>();
+    for (const x of bp.sections) wantedTypeByNorm.set(normalizeLabel(x.title), pageTypeFor(x.goodbarberType));
+    if (bp.customCodeIdea?.title) wantedTypeByNorm.set(normalizeLabel(bp.customCodeIdea.title), "custom_code");
+
     const rawPages = ((appRead.json as { pages?: Array<Record<string, unknown>> } | undefined)?.pages ?? []);
+    const rawById = new Map(rawPages.map((rp) => [String(rp.id ?? ""), rp]));
     const folderIdsWithChildren = new Set(rawPages.map((p) => (typeof p.folder === "string" ? p.folder : undefined)).filter(Boolean) as string[]);
 
     const toHide: AppPage[] = [];
     const seenWanted = new Set<string>();
-    let keptDecouvrirFolderId: string | undefined;
     const sortedPages = [...pages].sort((a, b) => {
       const aChild = a.id && folderIdsWithChildren.has(a.id) ? 1 : 0;
       const bChild = b.id && folderIdsWithChildren.has(b.id) ? 1 : 0;
@@ -365,15 +425,14 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     for (const pg of sortedPages) {
       const norm = normalizeLabel(pg.name);
       if (pg.type === "folder") {
-        if (norm === "decouvrir") {
-          if (!keptDecouvrirFolderId && pg.id) keptDecouvrirFolderId = pg.id;
-          else if (pg.id && pg.published !== false) toHide.push(pg);
-        } else if (!wanted.has(norm) && pg.published !== false) {
+        if (!wantedTypeByNorm.has(norm) && pg.published !== false) {
           toHide.push(pg);
         }
         continue;
       }
-      if (wanted.has(norm)) {
+      const expectedType = wantedTypeByNorm.get(norm);
+      const typeMatches = wantedTypeByNorm.has(norm) && (!expectedType || !pg.type || pg.type === expectedType);
+      if (typeMatches) {
         if (seenWanted.has(norm)) {
           if (pg.published !== false) toHide.push(pg);
         } else {
@@ -381,7 +440,7 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
         }
         continue;
       }
-      if (pg.type && DEMO_PAGE_TYPES.has(pg.type)) {
+      if (pg.type && DEMO_PAGE_TYPES.has(pg.type) && pg.published !== false) {
         toHide.push(pg);
       }
     }
@@ -394,9 +453,13 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
         hidden.push(pg.name);
         hiddenIds.add(pg.id);
       }
+      const rawPg = rawById.get(String(pg.id));
+      if (!opts.dryRun && pg.type !== "folder" && (rawPg?.in_menu === true || typeof rawPg?.folder === "string")) {
+        await safeMcpCall("read", "myapp_change", { ...target, target: { scope: "page", page: pg.id }, changes: [{ intent: "order", value: { menu: false, position: 1 } }] });
+      }
     }
     if (hiddenIds.size) pages = pages.filter((p) => !p.id || !hiddenIds.has(p.id));
-    if (hidden.length) warn("read", `${hidden.length} page(s) de démo / doublon(s) du starter masquée(s) : ${hidden.join(", ")} (réversible).`);
+    if (hidden.length) warn("read", `${hidden.length} page(s) héritée(s) du template masquée(s) et retirée(s) du menu : ${hidden.join(", ")}.`);
   }
 
   /* ======================= 4. DESIGN ======================= */
@@ -440,8 +503,18 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     .map((a) => {
       const hay = normalizeLabel(`${a.label} ${a.item ?? ""} ${a.role ?? ""}`);
       const isTitle = /title|titre|heading|header|headline|name/.test(hay);
-      const family = isTitle ? resolvedHeading : resolvedBody;
-      return family ? { intent: "fonts", ...(a.role ? { role: a.role } : {}), ...(a.item ? { item: a.item } : {}), detail: "family", value: family } : undefined;
+      const baseFamily = isTitle ? resolvedHeading : resolvedBody;
+      if (!baseFamily) return undefined;
+      const formats = ((a.allowed as { formats?: string[] } | undefined)?.formats ?? []) as string[];
+      const supportsWeight = formats.some((f) => /weight/i.test(f));
+      const weight = supportsWeight
+        ? /^main_title$/i.test(a.item ?? "")
+          ? ":700"
+          : /^heading_[12]$/i.test(a.item ?? "")
+            ? ":600"
+            : ""
+        : "";
+      return { intent: "fonts", ...(a.role ? { role: a.role } : {}), ...(a.item ? { item: a.item } : {}), detail: "family", value: `${baseFamily}${weight}` };
     })
     .filter(Boolean) as Array<Record<string, unknown>>;
   if (fontChanges.length) {
@@ -451,19 +524,82 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     }
   } else warn("design", `Polices « ${bp.brandDna.fontHeading} / ${bp.brandDna.fontBody} » non confirmées disponibles : polices du look conservées.`);
 
-  // 4c. Type de menu (si le starter avait un menu différent de celui du Blueprint)
+  // 4c. Type de menu : bascule systématique hors du `side_menu` hérité des vieux templates vers une Tab Bar moderne (floating_tab_bar)
+  // CRITIQUE : passer `intent: "menu_type"` à myapp_get_app (sans intent, GoodBarber renvoie un résumé sans `options`).
   const currentMenuType = (appRead?.json as { app?: { menu_type?: string } } | undefined)?.app?.menu_type;
-  if (currentMenuType && currentMenuType !== bp.goodbarberTarget.recommendedMenuType && !opts.dryRun) {
-    const menuRead = await safeMcpCall("design", "myapp_get_app", { ...target, target: { scope: "menu" } });
-    const menuTypeAddr = menuRead ? extractAddresses(menuRead, "menu_type")[0] : undefined;
+  const desiredMenuType = bp.goodbarberTarget.recommendedMenuType === "side_menu" ? "floating_tab_bar" : bp.goodbarberTarget.recommendedMenuType;
+  if (currentMenuType && currentMenuType !== desiredMenuType) {
+    let menuTarget: Record<string, unknown> = { scope: "menu" };
+    let menuRead = await safeMcpCall("design", "myapp_get_app", { ...target, target: menuTarget, intent: "menu_type" });
+    let menuTypeAddr = menuRead ? extractAddresses(menuRead, "menu_type")[0] : undefined;
+    if (!menuTypeAddr) {
+      menuTarget = { scope: "menu", part: "menu" };
+      menuRead = await safeMcpCall("design", "myapp_get_app", { ...target, target: menuTarget, intent: "menu_type" });
+      menuTypeAddr = menuRead ? extractAddresses(menuRead, "menu_type")[0] : undefined;
+    }
     const allowedMenu = ((menuTypeAddr?.allowed as { values?: string[] } | undefined)?.values ?? []) as string[];
-    const wantedMenu = allowedMenu.includes(bp.goodbarberTarget.recommendedMenuType)
-      ? bp.goodbarberTarget.recommendedMenuType
-      : allowedMenu.find((v) => /tab_bar/i.test(v));
+    const wantedMenu = allowedMenu.includes(desiredMenuType)
+      ? desiredMenuType
+      : allowedMenu.find((v) => /floating_tab_bar/i.test(v)) ??
+        allowedMenu.find((v) => /clean_tab_bar|minimal_tab_bar/i.test(v)) ??
+        allowedMenu.find((v) => /tab_bar/i.test(v));
     if (menuTypeAddr && wantedMenu && wantedMenu !== currentMenuType) {
-      const r = await safeMcpCall("design", "myapp_change", { ...target, target: { scope: "menu" }, changes: [{ intent: "menu_type", ...(menuTypeAddr.item ? { item: menuTypeAddr.item } : {}), value: wantedMenu }] });
+      const r = await safeMcpCall("design", "myapp_change", {
+        ...target,
+        target: menuTarget,
+        changes: [{ intent: "menu_type", ...(menuTypeAddr.role ? { role: menuTypeAddr.role } : {}), ...(menuTypeAddr.item ? { item: menuTypeAddr.item } : {}), value: wantedMenu }],
+      });
       if (r) counts.designChanges++;
     }
+  }
+
+  // 4c-ter. Barre de navigation lisible & soignée (Tab Bar flottante anthracite) :
+  // pilule active dans la couleur RÉELLE de la marque (ou blanche si marque sombre) + texte contrasté (zéro blanc-sur-blanc),
+  // onglets inactifs argent clair (≥ 10:1 AAA), feuille « Plus » claire, police scrapée du site.
+  if (/tab_bar/i.test(desiredMenuType)) {
+    await restyle("design", { scope: "menu", part: "menu" }, "colors", {
+      background: tk.bar,
+      link_title: tk.barInactive,
+      link_icon: tk.barInactive,
+      "link_title.selected": tk.barActiveFg,
+      "link_icon.selected": tk.barActiveFg,
+      "selected_link.background": tk.barPillBg,
+      "bar.border": "transparent",
+      "other_menu.background": tk.surface,
+      "other_menu.link_title": tk.ink,
+      "other_menu.link_icon": tk.ink,
+      "other_menu.link_background": tk.surface,
+      "other_menu.close_button": tk.ink,
+    });
+    await restyle("design", { scope: "menu", part: "menu" }, "style", { "link_title.display": "Always", "bar.shadow": true });
+    await restyle("design", { scope: "menu", part: "more_button" }, "colors", {
+      "more_button.icon": tk.barInactive,
+      "more_menu.background": tk.surface,
+      "more_menu.icon": tk.ink,
+      "more_menu.title": tk.ink,
+    });
+    if (resolvedBody) {
+      await restyle("design", { scope: "menu", part: "menu" }, "fonts", {
+        "link_title|family": `${resolvedBody}:600`,
+        "link_title|size": 11,
+        "other_menu.link_title|family": `${resolvedBody}:600`,
+      });
+    }
+  }
+  // En-tête : encre & typographie du site sur fond clair (aucune teinte résiduelle du template)
+  await restyle("design", { scope: "app", part: "header" }, "colors", {
+    title: tk.ink,
+    description: tk.muted,
+    "header.background": bp.brandDna.palette.mode === "dark" ? tk.background : tk.surface,
+    "back_button.icon": tk.ink,
+    "header.button_icon": tk.ink,
+    "menu_button.icon": tk.ink,
+  });
+  if (resolvedHeading) {
+    await restyle("design", { scope: "app", part: "header" }, "fonts", {
+      "title|family": `${resolvedHeading}:700`,
+      ...(resolvedBody ? { "description|family": resolvedBody } : {}),
+    });
   }
 
   // 4c-bis. Titre affiché dans la barre d'en-tête (part: "header", distinct de app.name)
@@ -504,7 +640,7 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       key: "__custom_code",
       title: bp.customCodeIdea.title,
       goodbarberType: "custom_code",
-      inMainMenu: sectionsToBuild.filter((x) => x.inMainMenu).length < 5,
+      inMainMenu: false,
       iconHint: "sparkles",
       rationale: bp.customCodeIdea.purpose,
       items: [],
@@ -544,54 +680,119 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       }
     }
   }
-  // Relecture : IDs réels des pages créées (jamais devinés) — GoodBarber ajoute aussi un bloc Home par page créée
+  // Relecture : IDs réels des pages créées (en filtrant par type exact et page publiée pour éviter toute collision avec une ancienne page masquée)
   let snap = await safeMcpCall("structure", "myapp_get_app", { ...target });
   if (snap) pages = extractPages(snap);
   for (const s of sectionsToBuild) {
-    const p = pages.find((x) => normalizeLabel(x.name) === normalizeLabel(s.title));
+    const expectedType = pageTypeFor(s.goodbarberType);
+    const p =
+      pages.find((x) => normalizeLabel(x.name) === normalizeLabel(s.title) && (!expectedType || !x.type || x.type === expectedType) && x.published !== false) ??
+      pages.find((x) => normalizeLabel(x.name) === normalizeLabel(s.title) && (!expectedType || !x.type || x.type === expectedType));
     if (p?.id) pageRefBySection.set(s.key, p.id);
   }
   const rawBlocks = () => (snap?.json as { home_blocks?: Array<Record<string, unknown>> } | undefined)?.home_blocks ?? [];
   const sectionByPage = new Map<string, BlueprintSection>();
   for (const s of sectionsToBuild) if (pageRefBySection.get(s.key)) sectionByPage.set(String(pageRefBySection.get(s.key)), s);
 
-  // Zéro page orpheline : les pages secondaires (inMainMenu: false) sont regroupées dans un dossier « Découvrir » du menu
-  const secondaryPages = sectionsToBuild
-    .filter((s) => !s.inMainMenu && /^\d+$/.test(String(pageRefBySection.get(s.key) ?? "")))
-    .map((s) => ({ s, id: String(pageRefBySection.get(s.key)!) }));
-  if (secondaryPages.length && !opts.dryRun) {
-    let folderPage = pages.find((p) => p.type === "folder" && normalizeLabel(p.name) === "decouvrir");
-    if (!folderPage) {
-      const fAdd = await safeMcpCall("structure", "myapp_add", { ...target, add: { kind: "page", type: "folder", name: "Découvrir", where: { in_menu: true } } });
-      if (fAdd) {
-        counts.pagesAdded++;
-        const fSnap = await safeMcpCall("structure", "myapp_get_app", { ...target });
-        if (fSnap) pages = extractPages(fSnap);
-        folderPage = pages.find((p) => p.type === "folder" && normalizeLabel(p.name) === "decouvrir");
-      }
-    }
-    if (folderPage?.id) {
-      for (const [idx, sec] of secondaryPages.entries()) {
-        await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "page", page: sec.id }, changes: [{ intent: "order", value: { folder: folderPage.id, position: idx + 1 } }] });
-      }
-    } else {
-      const menuPages = new Set(Object.values(((snap?.json as { menu?: { zones?: Record<string, Array<Record<string, unknown>>> } } | undefined)?.menu?.zones) ?? {}).flat().map((m) => String(m.page ?? "")));
-      for (const sec of secondaryPages) {
-        if (!menuPages.has(sec.id)) {
-          await safeMcpCall("structure", "myapp_add", { ...target, add: { kind: "menu_item", type: "link", name: sec.s.title, source: sec.id } });
+  /* ---- Navigation épurée : uniquement Accueil + ≤ 3 onglets principaux ----
+   * Règle vérifiée sur GoodBarber MCP v2 (floating_tab_bar) :
+   * Sur une Tab Bar, les onglets sont les pages placées dans le menu (`intent: "order", value: { menu: true/false, position }`) ;
+   * `myapp_remove(scope: "menu_item")` et `myapp_add(kind: "menu_item")` sont refusés sur une Tab Bar (`not_deletable` / `not_applicable`).
+   */
+  const homePageObj = pages.find((p) => p.type === "home");
+  const mainTabSections = sectionsToBuild
+    .filter((s) => s.inMainMenu && /^\d+$/.test(String(pageRefBySection.get(s.key) ?? "")))
+    .slice(0, 3);
+  const mainTabPageIds = mainTabSections.map((s) => String(pageRefBySection.get(s.key)!));
+  const allowedMenuPageIds = new Set<string>([
+    ...(homePageObj?.id ? [String(homePageObj.id)] : []),
+    ...mainTabPageIds,
+  ]);
+
+  if (!isDraft && snap?.json) {
+    const snapJson = snap.json as {
+      app?: { menu_type?: string };
+      pages?: Array<Record<string, unknown>>;
+      menu?: { zones?: Record<string, Array<Record<string, unknown>>> };
+    };
+    const activeMenuType = snapJson.app?.menu_type ?? desiredMenuType;
+    const isTabBarMenu = /tab_bar/i.test(activeMenuType);
+    let menuMutated = false;
+
+    if (isTabBarMenu) {
+      // 1. Retirer de la Tab Bar toutes les pages parasites (ex. My account, Settings, Assistant, pages secondaires)
+      for (const rp of snapJson.pages ?? []) {
+        const pid = rp.id !== undefined ? String(rp.id) : "";
+        const ptype = typeof rp.type === "string" ? rp.type : "";
+        if (!pid || ptype === "home" || ptype === "folder") continue;
+        if (rp.in_menu === true && !allowedMenuPageIds.has(pid)) {
+          const mv = await safeMcpCall("structure", "myapp_change", {
+            ...target,
+            target: { scope: "page", page: pid },
+            changes: [{ intent: "order", value: { menu: false, position: 20 } }],
+          });
+          if (mv) menuMutated = true;
         }
       }
+      // 2. Placer nos ≤ 3 onglets principaux dans la Tab Bar dans l'ordre exact 1..3
+      if (!opts.dryRun) {
+        for (const [idx, pid] of mainTabPageIds.entries()) {
+          const rp = (snapJson.pages ?? []).find((p) => String(p.id ?? "") === pid);
+          if (!rp || rp.in_menu !== true || rp.folder !== null) {
+            const mv = await safeMcpCall("structure", "myapp_change", {
+              ...target,
+              target: { scope: "page", page: pid },
+              changes: [{ intent: "order", value: { menu: true, position: idx + 1 } }],
+            });
+            if (mv) menuMutated = true;
+          }
+        }
+      }
+    } else if (has("myapp_remove")) {
+      // Cas side_menu : nettoyage par menu_item (hors logo et otherMenu)
+      const zonesItems = Object.values(snapJson.menu?.zones ?? {}).flat();
+      const removableMenuItemIds = new Set<string>();
+      const seenAllowedPages = new Set<string>();
+      for (const mi of zonesItems) {
+        const miId = mi.id !== undefined ? String(mi.id) : undefined;
+        if (!miId || mi.type === "logo" || miId === "otherMenu") continue;
+        const targetPage = mi.page !== undefined && mi.page !== null ? String(mi.page) : "";
+        if (!targetPage || !allowedMenuPageIds.has(targetPage) || seenAllowedPages.has(targetPage)) {
+          removableMenuItemIds.add(miId);
+        } else {
+          seenAllowedPages.add(targetPage);
+        }
+      }
+      for (const miId of removableMenuItemIds) {
+        const rm = await safeMcpCall("structure", "myapp_remove", { ...target, target: { scope: "menu_item", item: miId } });
+        if (rm) menuMutated = true;
+      }
     }
-    snap = await safeMcpCall("structure", "myapp_get_app", { ...target });
-    if (snap) pages = extractPages(snap);
+
+    if (menuMutated) {
+      snap = await safeMcpCall("structure", "myapp_get_app", { ...target });
+      if (snap) pages = extractPages(snap);
+    }
   }
 
-  /* ---- Home sur mesure : bannière · grille Accès rapide (navigation + Visual Shortcuts) · jusqu'à 5 rubriques ---- */
+  /* ---- Home épurée & moderne : 1 Hero unique · max 3 blocs de contenu illustrés (sans widget carte redondant) ---- */
+  const CONTENT_BLOCK_PAGE_TYPES = new Set(["articles", "videos", "events", "podcasts", "photo_galleries", "shop_list", "shop_search"]);
   const featured = bp.homeBlocks
-    .filter((hb) => hb.targetSectionKey && /^\d+$/.test(String(pageRefBySection.get(hb.targetSectionKey) ?? "")))
-    .slice(0, 5)
+    .filter((hb) => {
+      if (!hb.targetSectionKey) return false;
+      const pid = String(pageRefBySection.get(hb.targetSectionKey) ?? "");
+      if (!/^\d+$/.test(pid)) return false;
+      const pgObj = pages.find((p) => String(p.id) === pid);
+      const secObj = sectionsToBuild.find((s) => s.key === hb.targetSectionKey);
+      const effectiveType = pgObj?.type ?? (secObj ? pageTypeFor(secObj.goodbarberType) : undefined);
+      return Boolean(effectiveType && CONTENT_BLOCK_PAGE_TYPES.has(effectiveType));
+    })
+    .slice(0, 3)
     .map((hb) => ({ hb, page: String(pageRefBySection.get(hb.targetSectionKey!)) }));
-  const wantsShortcuts = bp.homeBlocks.some((hb) => hb.kind === "links_shortcuts" || hb.kind === "shortcuts_grid");
+  const shortcutsBlock = bp.homeBlocks.find((hb) => hb.kind === "links_shortcuts" || hb.kind === "shortcuts_grid");
+  // Home épurée : plus de second menu de raccourcis sur la Home (doublon de la Tab Bar, et bandeau vert semi-transparent
+  // hérité du starter). Tout bloc `navigation` autre que le Hero est donc retiré/masqué.
+  const wantsShortcuts = false;
   const allSectionPages = sectionsToBuild
     .map((s) => ({ s, pageId: String(pageRefBySection.get(s.key) ?? "") }))
     .filter((x) => /^\d+$/.test(x.pageId));
@@ -632,20 +833,21 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     // qui se ressemblent alourdissent la Home (et les photos du site ne parlent presque jamais de la rubrique).
     // Les photos sont réservées aux blocs de contenu (carrousels, agenda) où elles illustrent un vrai élément.
     const tileImages: Array<string | undefined> = [];
-    const iconLayout =
-      allowedLayouts.find((v) => /grid with icon/i.test(v)) ??
+    // Pilules horizontales fines ("Shortcuts" / "Small carousel") — JAMAIS "Grid with icon" ni "Grid" qui créent un gros carré 2x2 au milieu de la Home !
+    const pillLayout =
       allowedLayouts.find((v) => /^shortcuts$/i.test(v)) ??
-      allowedLayouts.find((v) => /icon/i.test(v)) ??
-      allowedLayouts.find((v) => /shortcuts/i.test(v) && !/visual/i.test(v));
-    const shortcutLayout = iconLayout ?? allowedLayouts.find((v) => /shortcuts/i.test(v));
-    if (!iconLayout) warn("structure", "Grille d'accès rapide : pas de gabarit à icônes disponible sur ce modèle, un gabarit visuel est utilisé.");
+      allowedLayouts.find((v) => /small carousel/i.test(v)) ??
+      (shortcutsBlock?.layoutHint && allowedLayouts.find((v) => v.toLowerCase() === shortcutsBlock.layoutHint!.toLowerCase() && !/grid/i.test(v))) ??
+      allowedLayouts.find((v) => /shortcuts/i.test(v) && !/grid/i.test(v)) ??
+      allowedLayouts.find((v) => !/grid/i.test(v));
+    const shortcutLayout = pillLayout ?? allowedLayouts[0];
     if (shortcutLayout && shortcutLayout !== layoutAddr?.value) {
       const r = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: blockId, part: "block" }, changes: [{ intent: "layout", value: shortcutLayout }] });
       if (r) counts.designChanges++;
     }
 
     const existingLinks = navLayoutRead ? findAllElements(navLayoutRead.json, "link:") : [];
-    const targetCount = Math.max(Math.min(6, list.length), Math.min(existingLinks.length, list.length));
+    const targetCount = Math.min(4, list.length);
     const targetShortcuts = list.slice(0, targetCount);
     let linkRefs = [...existingLinks];
 
@@ -695,21 +897,18 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
         }
       }
 
-      // Textes en dernier (modifier link.title renomme element link:...) + masquer le bouton interne
+      // Textes en dernier (modifier link.title renomme element link:...) : bulles épurées sans bouton ni sous-titre
       const finalChanges: Array<Record<string, unknown>> = [];
       const btnVisAddr = elAddrs.find((a) => a.intent === "visibility" && a.item === "link.button");
       if (btnVisAddr && btnVisAddr.value === true) {
         finalChanges.push({ intent: "visibility", item: "link.button", value: false });
       }
-      // Sous-titre : seulement s'il apporte quelque chose (jamais le titre répété) ; sinon on masque la ligne
-      const rawDesc = sp.s.items[0]?.title ?? "";
-      const descAddsInfo = rawDesc && normalizeLabel(rawDesc) !== normalizeLabel(sp.s.title) && sp.s.items.length > 1;
       const descVis = elAddrs.find((a) => a.intent === "visibility" && a.item === "link.description");
-      if (!descAddsInfo && descVis && descVis.value === true) finalChanges.push({ intent: "visibility", item: "link.description", value: false });
+      if (descVis && descVis.value === true) {
+        finalChanges.push({ intent: "visibility", item: "link.description", value: false });
+      }
       const wantedTexts: Record<string, string> = {
         "link.title": sp.s.title,
-        ...(descAddsInfo ? { "link.description": rawDesc } : {}),
-        "link.button_title": "Ouvrir",
       };
       for (const a of elAddrs) {
         if (a.intent === "texts" && a.item && wantedTexts[a.item]) {
@@ -726,7 +925,7 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
 
   // Grille « Accès rapide » : sur la Home, c'est un bloc `navigation` avec layout `Visual Shortcuts` / `Shortcuts` (jamais `type: "shortcuts"`).
   if (!shortcutsNavId && wantsShortcuts && allSectionPages.length && !isDraft) {
-    const added = await safeMcpCall("structure", "myapp_add", { ...target, add: { kind: "home_block", type: "navigation", name: "Accès rapide" } });
+    const added = await safeMcpCall("structure", "myapp_add", { ...target, add: { kind: "home_block", type: "navigation", name: shortcutsBlock?.title || "Accès rapide" } });
     if (added) {
       counts.homeBlocksAdded++;
       shortcutsNavId = extractNewId(added, /^(id|block_id|home_block_id|item_id)$/);
@@ -743,7 +942,7 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
   snap = await safeMcpCall("structure", "myapp_get_app", { ...target });
   // Modèle sans bannière : on en crée une (bloc de navigation + un lien vers la première rubrique)
   const firstPage = bp.sections.map((x) => String(pageRefBySection.get(x.key) ?? "")).find((p) => /^\d+$/.test(p));
-  if (!rawBlocks().some((b) => b.type === "navigation" && String(b.id) !== String(shortcutsNavId ?? "")) && !heroRaw && firstPage && !isDraft && !opts.dryRun) {
+  if (!rawBlocks().some((b) => b.type === "navigation" && String(b.id) !== String(shortcutsNavId ?? "")) && !heroRaw && firstPage && !isDraft) {
     const added = await safeMcpCall("structure", "myapp_add", { ...target, add: { kind: "home_block", type: "navigation", name: bp.appName } });
     const newId = added ? extractNewId(added, /^(id|block_id|home_block_id|item_id)$/) : undefined;
     if (added) {
@@ -756,21 +955,15 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
   }
   const heroId = (heroRaw?.id ?? rawBlocks().find((b) => b.type === "navigation" && String(b.id) !== String(shortcutsNavId ?? ""))?.id) as string | undefined;
   const pendingRemovalIds = rawBlocks().filter((b) => removedCandidateIds.has(String(b.id))).map((b) => String(b.id));
-  // Tout bloc `navigation` résiduel resté en attente de suppression devient aussi une grille propre de liens secondaires
+  // Tout bloc résiduel du template resté en attente de suppression est masqué quel que soit son type
   if (!isDraft) {
-    const secondaryNavList = allSectionPages.filter((x) => !x.s.inMainMenu);
     for (const pid of pendingRemovalIds) {
-      const blk = rawBlocks().find((b) => String(b.id) === pid);
-      if (blk?.type === "navigation" && pid !== heroId && pid !== shortcutsNavId) {
-        // Bloc de démo qu'on ne peut pas supprimer sans confirmation : on le masque plutôt que de le transformer en
-        // seconde pile de tuiles (c'était la source des tuiles répétées sur la Home)
-        const visRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: pid, part: "block" }, intent: "visibility" });
-        const blockVis = visRead ? extractAddresses(visRead, "visibility").find((a) => !a.item || a.item === "block" || a.item === "visible") : undefined;
-        const hidden = blockVis
-          ? await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: pid, part: "block" }, changes: [{ intent: "visibility", ...(blockVis.item ? { item: blockVis.item } : {}), value: false }] })
-          : undefined;
+      if (pid === heroId || pid === shortcutsNavId) continue;
+      const visRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: pid, part: "block" }, intent: "visibility" });
+      const blockVis = visRead ? extractAddresses(visRead, "visibility").find((a) => !a.item || a.item === "block" || a.item === "visible") : undefined;
+      if (blockVis && blockVis.value !== false) {
+        const hidden = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: pid, part: "block" }, changes: [{ intent: "visibility", ...(blockVis.item ? { item: blockVis.item } : {}), value: false }] });
         if (hidden) counts.designChanges++;
-        else await configureShortcutsNavBlock(pid, secondaryNavList.length ? secondaryNavList : allSectionPages);
       }
     }
   }
@@ -778,13 +971,29 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     .map((f) => rawBlocks().find((b) => b.type === "content" && String(b.page) === f.page && !removedCandidateIds.has(String(b.id)))?.id as string | undefined)
     .filter(Boolean)
     .map(String);
-  const ordered = [heroId, shortcutsNavId, ...featuredBlockIds, ...pendingRemovalIds].filter(Boolean).map(String);
+  const blockIdBySectionPage = new Map<string, string>();
+  for (const f of featured) {
+    const bid = rawBlocks().find((b) => b.type === "content" && String(b.page) === f.page && !removedCandidateIds.has(String(b.id)))?.id;
+    if (bid !== undefined) blockIdBySectionPage.set(f.page, String(bid));
+  }
+  const orderedFromBp: string[] = [];
+  for (const hb of [...bp.homeBlocks].sort((a, b) => a.order - b.order)) {
+    if (hb.kind === "hero" && heroId) orderedFromBp.push(heroId);
+    else if ((hb.kind === "shortcuts_grid" || hb.kind === "links_shortcuts") && shortcutsNavId) orderedFromBp.push(shortcutsNavId);
+    else if (hb.targetSectionKey) {
+      const pgId = String(pageRefBySection.get(hb.targetSectionKey) ?? "");
+      const bid = blockIdBySectionPage.get(pgId);
+      if (bid) orderedFromBp.push(bid);
+    }
+  }
+  // Liens légaux (bloc `legal` du starter) : conservés mais toujours tout en bas de la Home
+  const legalBlockIds = rawBlocks().filter((b) => b.type === "legal" && !removedCandidateIds.has(String(b.id))).map((b) => String(b.id));
+  const ordered = [...new Set([...orderedFromBp, heroId, shortcutsNavId, ...featuredBlockIds, ...legalBlockIds, ...pendingRemovalIds].filter(Boolean).map(String))];
   for (const [i, id] of ordered.entries()) {
     await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: id }, changes: [{ intent: "order", value: { position: i + 1 } }] });
   }
 
-  // Blocs de contenu : une mise en page DIFFÉRENTE par bloc (carrousel, liste compacte, grille) pour que la Home
-  // ne répète pas le même motif. Valeurs permises lues d'abord ; jamais deux blocs voisins identiques.
+  // Blocs de contenu : une mise en page DIFFÉRENTE par bloc (carrousel, liste compacte, grille) adaptée à la variante du Blueprint.
   if (!isDraft) {
     const usedLayouts: string[] = [];
     for (const [i, bid] of featuredBlockIds.entries()) {
@@ -792,7 +1001,8 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       const la = lr ? extractAddresses(lr, "layout")[0] : undefined;
       const allowed = ((la?.allowed as { values?: string[] } | undefined)?.values ?? []) as string[];
       const kind = featured[i]?.hb.kind ?? "content_carousel";
-      const choice = pickHomeLayout(allowed, kind, usedLayouts);
+      const hint = featured[i]?.hb.layoutHint;
+      const choice = pickHomeLayout(allowed, kind, usedLayouts, { variant: bp.goodbarberTarget.layoutVariant, hint });
       if (choice) usedLayouts.push(choice);
       if (choice && choice !== la?.value) {
         const r = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: bid, part: "block" }, changes: [{ intent: "layout", value: choice }] });
@@ -813,11 +1023,30 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     }
   }
 
-  // Bannière : photo d'ambiance, textes, bouton contrasté et lien à l'identité de la structure
+  // Bannière Hero unique (SANS slider multi-slides) : on bascule sur "Visual" (carte unique fixe) et on supprime toutes les slides résiduelles après la 1re.
   const firstSection = bp.sections.find((x) => /^\d+$/.test(String(pageRefBySection.get(x.key) ?? "")));
   if (heroId && !isDraft) {
     const blockRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: heroId, part: "block" }, intent: "layout" });
-    const linkRef = blockRead ? findLinkElement(blockRead.json) : undefined;
+    const heroLayoutAddr = blockRead ? extractAddresses(blockRead, "layout")[0] : undefined;
+    const allowedHeroLayouts = ((heroLayoutAddr?.allowed as { values?: string[] } | undefined)?.values ?? []) as string[];
+    const wantedHeroLayout =
+      allowedHeroLayouts.find((v) => /^visual$/i.test(v)) ??
+      allowedHeroLayouts.find((v) => /visual with icon/i.test(v)) ??
+      allowedHeroLayouts.find((v) => /big slideshow/i.test(v));
+    if (wantedHeroLayout && wantedHeroLayout !== heroLayoutAddr?.value) {
+      const rLayout = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "home_block", item: heroId, part: "block" }, changes: [{ intent: "layout", value: wantedHeroLayout }] });
+      if (rLayout) counts.designChanges++;
+    }
+    const allHeroLinks = blockRead ? findAllElements(blockRead.json, "link:") : [];
+    if (has("myapp_remove") && allHeroLinks.length > 1) {
+      for (const extraRef of allHeroLinks.slice(1)) {
+        await safeMcpCall("structure", "myapp_remove", {
+          ...target,
+          target: { scope: "home_block", item: heroId, part: "block", element: extraRef },
+        });
+      }
+    }
+    const linkRef = allHeroLinks[0] ?? (blockRead ? findLinkElement(blockRead.json) : undefined);
     if (linkRef) {
       const heroTarget = { scope: "home_block", item: heroId, part: "block", element: linkRef };
       if (bp.brandDna.heroImageUrl && (await verifyImage(bp.brandDna.heroImageUrl))) {
@@ -840,35 +1069,94 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
         if (r) counts.designChanges += textChanges.length;
       }
     }
-    const heroColorRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "home_block", item: heroId, part: "block" }, intent: "colors" });
-    const heroColorAddrs = heroColorRead ? extractAddresses(heroColorRead, "colors") : [];
-    const toWhite = heroColorAddrs.filter(
-      (a) => a.detail === "color" && /^(action_button\.text|link_title|link_description)$/.test(a.item ?? "") && String(a.value ?? "").toUpperCase() !== "#FFFFFF",
-    );
-    if (toWhite.length) {
-      const r = await safeMcpCall("structure", "myapp_change", {
-        ...target,
-        target: { scope: "home_block", item: heroId, part: "block" },
-        changes: toWhite.map((a) => ({ intent: "colors", ...(a.role ? { role: a.role } : {}), item: a.item, detail: "color", value: "#FFFFFF" })),
+    // Couleurs, style sans défilement auto & typographie scrapée du Hero : zéro fond vert/olive du starter
+    await restyle("structure", { scope: "home_block", item: heroId, part: "block" }, "style", {
+      "auto_scroll.enabled": false,
+    });
+    await restyle("structure", { scope: "home_block", item: heroId, part: "block" }, "colors", {
+      "widget.background": tk.bar,
+      "widget.background|opacity": 1,
+      "cell.background": "transparent",
+      link_title: "#FFFFFF",
+      link_description: "#FFFFFF",
+      "action_button.text": tk.onFill,
+      "action_button.background": tk.fill,
+      "pager.current": tk.fill,
+    });
+    if (resolvedHeading) {
+      await restyle("structure", { scope: "home_block", item: heroId, part: "block" }, "fonts", {
+        "link_title|family": `${resolvedHeading}:700`,
+        ...(resolvedBody ? { "link_description|family": resolvedBody } : {}),
       });
-      if (r) counts.designChanges += toWhite.length;
     }
   }
 
-  // Action rapide de la barre d'en-tête (remplacer « Ask me anything » du starter par une vraie rubrique)
-  if (existingMode && !isDraft) {
+  // Blocs de contenu : titres & polices du site, « Tout voir » à la couleur de marque lisible, cartes blanches
+  for (const bid of featuredBlockIds) {
+    await restyle("structure", { scope: "home_block", item: bid, part: "block" }, "colors", {
+      header: tk.ink,
+      view_all: tk.accentText,
+      "cell.background": tk.surface,
+      title: tk.ink,
+      info_above: tk.muted,
+      info_below: tk.muted,
+      info_extra: tk.muted,
+      author: tk.muted,
+      action_icon: tk.ink,
+      "action_icon.selected": tk.accentText,
+    });
+    if (resolvedHeading) {
+      await restyle("structure", { scope: "home_block", item: bid, part: "block" }, "fonts", {
+        "header|family": `${resolvedHeading}:700`,
+        "title|family": `${resolvedHeading}:600`,
+      });
+    }
+  }
+
+  // Liens légaux (CGU / confidentialité) : carte blanche épurée, marges latérales, texte foncé ultra-lisible et séparateur gris fin
+  for (const lid of legalBlockIds) {
+    await restyle("structure", { scope: "home_block", item: lid, part: "block" }, "colors", {
+      "widget.background": tk.surface,
+      "widget.background|opacity": 1,
+      "widget.border": tk.divider,
+      "header.background": "transparent",
+      link_title: tk.ink,
+      separator: tk.divider,
+    });
+    await restyle("structure", { scope: "home_block", item: lid, part: "block" }, "style", {
+      "widget.border_thickness": 1,
+      "shadow.enabled": false,
+      "fullscreen.enabled": false,
+      "mobile_margin.top": 12,
+      "mobile_margin.bottom": 24,
+      "mobile_margin.left": 16,
+      "mobile_margin.right": 16,
+    });
+    if (resolvedBody) {
+      await restyle("structure", { scope: "home_block", item: lid, part: "block" }, "fonts", {
+        "link_title|family": `${resolvedBody}:500`,
+        "link_title|size": 13,
+      });
+    }
+  }
+  // Pages légales du starter renommées en français clair (repris automatiquement par les liens du pied de page)
+  if (legalBlockIds.length && !isDraft) {
+    for (const lp of pages.filter((x) => x.type === "terms" && x.id)) {
+      const fr = /privacy|confidential/i.test(lp.name)
+        ? "Politique de confidentialité"
+        : /terms|conditions|cgu/i.test(lp.name)
+          ? "Conditions d'utilisation"
+          : undefined;
+      if (fr && lp.name !== fr) await restyle("structure", { scope: "page", page: lp.id, part: "settings" }, "page_settings", { "section.name": fr });
+    }
+  }
+
+  // Barre d'en-tête épurée : retrait des boutons parasites hérités du template (ex. « Ask me anything »)
+  if (existingMode && !isDraft && has("myapp_remove")) {
     const headerActionRead = await safeMcpCall("structure", "myapp_get_app", { ...target, target: { scope: "app", part: "header" }, intent: "link" });
-    const actionRef = headerActionRead ? findAllElements(headerActionRead.json, "action:")[0] : undefined;
-    const actionSec =
-      sectionsToBuild.find((s) => (s.goodbarberType === "form" || s.goodbarberType === "custom_code" || s.goodbarberType === "about") && /^\d+$/.test(String(pageRefBySection.get(s.key) ?? ""))) ??
-      sectionsToBuild.find((s) => /^\d+$/.test(String(pageRefBySection.get(s.key) ?? "")));
-    const actionPageId = actionSec ? String(pageRefBySection.get(actionSec.key)) : undefined;
-    if (actionRef && actionSec && actionPageId) {
-      const elTarget = { scope: "app", part: "header", element: actionRef };
-      const rLink = await safeMcpCall("structure", "myapp_change", { ...target, target: elTarget, changes: [{ intent: "link", item: "action", value: { page: actionPageId } }] });
-      if (rLink) counts.designChanges++;
-      const rTitle = await safeMcpCall("structure", "myapp_change", { ...target, target: elTarget, changes: [{ intent: "texts", item: "action.title", value: fitText(actionSec.title, 32) }] });
-      if (rTitle) counts.designChanges++;
+    const actionRefs = headerActionRead ? findAllElements(headerActionRead.json, "action:") : [];
+    for (const actionRef of actionRefs) {
+      await safeMcpCall("structure", "myapp_remove", { ...target, target: { scope: "app", part: "header", element: actionRef } });
     }
   }
 
@@ -883,6 +1171,13 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
       const r = await safeMcpCall("structure", "myapp_change", { ...target, target: itemTarget, changes: [{ intent: "icons", item: "item", value: { icon_id: iconId } }] });
       if (r) counts.designChanges++;
     }
+    // Libellé d'onglet court et lisible (jamais tronqué « Écrire à l'é… ») : seul le libellé du menu change, pas le nom de la page
+    const shortLabel = shortTabLabel(sec.title, sec.goodbarberType);
+    if (shortLabel !== String(mi.label ?? "")) await restyle("structure", itemTarget, "texts", { "item.title": shortLabel });
+  }
+  const homeMenuItem = menuItems.find((m) => m.type === "link" && m.id && homePageObj?.id && String(m.page) === String(homePageObj.id));
+  if (homeMenuItem && String(homeMenuItem.label ?? "") !== "Accueil") {
+    await restyle("structure", { scope: "menu_item", item: String(homeMenuItem.id) }, "texts", { "item.title": "Accueil" });
   }
 
   /* ---- Mise en page des listes : visuelle si la rubrique est illustrée, condensée sinon (valeurs lues d'abord) ---- */
@@ -892,14 +1187,14 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
     const addr = read ? extractAddresses(read, "layout")[0] : undefined;
     const allowed = ((addr?.allowed as { values?: string[] } | undefined)?.values ?? []) as string[];
     const illustrated = sec.items.length > 0 && sec.items.filter((i) => i.imageUrl).length / sec.items.length >= 0.5;
-    const choice = pickTemplate(allowed, illustrated);
+    const choice = pickTemplate(allowed, illustrated, { variant: bp.goodbarberTarget.layoutVariant, hint: sec.listLayoutHint });
     if (choice && choice !== addr?.value) {
       const r = await safeMcpCall("structure", "myapp_change", { ...target, target: { scope: "page", page, part: "list" }, changes: [{ intent: "layout", value: choice }] });
       if (r) counts.designChanges++;
     }
   }
-  // Titre texte du logo dans l'en-tête du menu (souvent le nom d'origine de l'app)
-  const menuZones = (appRead?.json as { menu?: { zones?: Record<string, Array<Record<string, unknown>>> } } | undefined)?.menu?.zones ?? {};
+  // Titre texte du logo dans l'en-tête du menu (lu sur `snap` frais et non `appRead`, car passer en floating_tab_bar retire le logo du side_menu)
+  const menuZones = ((snap ?? appRead)?.json as { menu?: { zones?: Record<string, Array<Record<string, unknown>>> } } | undefined)?.menu?.zones ?? {};
   for (const logoItem of Object.values(menuZones).flat().filter((i) => i.type === "logo" && i.id)) {
     const itemTarget = { scope: "menu_item", item: String(logoItem.id) };
     const read = await safeMcpCall("structure", "myapp_get_app", { ...target, target: itemTarget, intent: "texts" });
@@ -1270,7 +1565,13 @@ export async function compileBlueprint(bp: AppBlueprint, caller: McpCaller, opts
 
   /* ======================= 8. PREVIEW ======================= */
   emit({ type: "phase", phase: "preview", status: "running" });
-  const preview = await safeMcpCall("preview", "myapp_get_preview", { ...target, device: "phone" });
+  const previewHomeId = pages.find((p) => p.type === "home")?.id;
+  const previewArgs: Record<string, unknown> = {
+    ...target,
+    device: "phone",
+    ...(previewHomeId && acceptsField("myapp_get_preview", "page") ? { page: String(previewHomeId) } : {}),
+  };
+  const preview = await safeMcpCall("preview", "myapp_get_preview", previewArgs, () => ({ ...target, device: "phone" }));
   const urls = preview ? extractUrls(preview) : [];
   const previewUrl = urls.find((u) => /preview|goodbarber|gbapps|ww-cdn/i.test(u)) ?? urls[0];
   const createdUrls = created ? extractUrls(created) : [];
@@ -1348,25 +1649,71 @@ export function pickIcon(json: unknown, query: string): string | undefined {
 }
 
 /**
- * Gabarit d'un bloc de contenu de la Home selon son rôle, en variant d'un bloc à l'autre :
- * à la une → carrousel / story ; agenda → liste compacte ; galerie/carte → grille visuelle.
+ * Gabarit d'un bloc de contenu de la Home selon son rôle et la variante de design, en variant d'un bloc à l'autre.
  */
-export function pickHomeLayout(allowed: string[], kind: string, used: string[] = []): string | undefined {
-  const prefs: Record<string, RegExp[]> = {
+export function pickHomeLayout(
+  allowed: string[],
+  kind: string,
+  used: string[] = [],
+  opts?: { variant?: LayoutVariant; hint?: string; seed?: number },
+): string | undefined {
+  if (opts?.hint) {
+    const hinted = allowed.find((v) => v.toLowerCase() === opts.hint!.toLowerCase());
+    if (hinted && !used.includes(hinted)) return hinted;
+  }
+  // En mode moderne (opts fourni par compileBlueprint) : cartes arrondies épurées ("Visual Cards", "Immersive Card Banner",
+  // "Classic Horizontal", "MapView") — on évite systématiquement le carré "Grid" au milieu de la Home.
+  if (opts) {
+    const modernPrefs: Record<string, RegExp[]> = {
+      content_carousel: [/^visual cards?$/i, /immersive card/i, /classic horizontal/i, /carousel|slider|slide/i, /story/i, /enriched/i],
+      events_preview: [/^visual cards?$/i, /classic horizontal/i, /condensed|compact|list/i, /enriched/i, /classic/i],
+      shop_featured: [/^visual cards?$/i, /carousel|slider/i, /classic horizontal/i],
+      gallery_strip: [/^visual cards?$/i, /classic horizontal/i, /carousel|slider/i],
+      map_preview: [/mapview/i, /^visual cards?$/i, /immersive card/i, /enriched/i, /condensed|compact/i],
+    };
+    const mOrder = modernPrefs[kind] ?? modernPrefs.content_carousel;
+    const mCandidates = mOrder.flatMap((re) => allowed.filter((v) => re.test(v)));
+    const nonGrid = allowed.filter((v) => !/\bgrid\b/i.test(v));
+    return mCandidates.find((v) => !used.includes(v)) ?? mCandidates[0] ?? nonGrid.find((v) => !used.includes(v)) ?? nonGrid[0] ?? allowed[0];
+  }
+  const defaults: Record<string, RegExp[]> = {
     content_carousel: [/carousel|slider|slide/i, /story/i, /visual card/i, /immersive/i],
     events_preview: [/condensed|compact|list/i, /classic/i],
     shop_featured: [/carousel|slider|grid/i],
     gallery_strip: [/grid visual|grid/i, /carousel|slider/i, /checkerboard/i],
     map_preview: [/condensed|compact|list/i],
   };
-  const order = prefs[kind] ?? prefs.content_carousel;
+  const order = defaults[kind] ?? defaults.content_carousel;
   const candidates = order.flatMap((re) => allowed.filter((v) => re.test(v)));
   return candidates.find((v) => !used.includes(v)) ?? candidates[0];
 }
 
-/** Gabarit de liste parmi les valeurs permises : visuel si la rubrique est illustrée, condensé sinon. */
-export function pickTemplate(allowed: string[], illustrated: boolean): string | undefined {
-  const prefs = illustrated ? ["Visual Card", "Une Story", "Une Grid Visual", "Grid Visual", "Enriched Classic", "Classic"] : ["Condensed", "Une Condensed", "Enriched Classic", "Classic"];
+/** Gabarit de liste parmi les valeurs permises : visuel si la rubrique est illustrée, condensé sinon, adapté à la variante. */
+export function pickTemplate(
+  allowed: string[],
+  illustrated: boolean,
+  opts?: { variant?: LayoutVariant; hint?: string; seed?: number },
+): string | undefined {
+  if (opts?.hint && allowed.includes(opts.hint)) return opts.hint;
+  if (!illustrated) {
+    const unillustratedByVariant: Record<LayoutVariant, string[]> = {
+      editorial_story: ["Enriched Classic", "Classic", "Condensed", "Une Condensed"],
+      visual_grid: ["Enriched Classic", "Condensed", "Classic", "Une Condensed"],
+      compact_utility: ["Condensed", "Une Condensed", "Classic", "Enriched Classic"],
+      immersive_showcase: ["Enriched Classic", "Condensed", "Classic", "Une Condensed"],
+    };
+    const prefs = opts?.variant ? unillustratedByVariant[opts.variant] : ["Condensed", "Une Condensed", "Enriched Classic", "Classic"];
+    return prefs.find((p) => allowed.includes(p));
+  }
+  const illustratedByVariant: Record<LayoutVariant, string[]> = {
+    editorial_story: ["Une Story", "Visual Card", "Enriched Classic", "Grid Visual", "Classic"],
+    visual_grid: ["Grid Visual", "Une Grid Visual", "Visual Card", "Une Story", "Classic"],
+    compact_utility: ["Enriched Classic", "Condensed", "Visual Card", "Classic"],
+    immersive_showcase: ["Visual Card", "Une Story", "Une Grid Visual", "Grid Visual", "Classic"],
+  };
+  const prefs = opts?.variant
+    ? illustratedByVariant[opts.variant]
+    : ["Visual Card", "Une Story", "Une Grid Visual", "Grid Visual", "Enriched Classic", "Classic"];
   return prefs.find((p) => allowed.includes(p));
 }
 
@@ -1463,6 +1810,20 @@ export class DryRunCaller implements McpCaller {
               elements: [{ part: "header", kind: "action", elements: [{ ref: "action:Ask me anything", name: "Ask me anything" }] }],
             });
           }
+        }
+        if (t?.scope === "menu") {
+          return json({
+            options: [
+              {
+                part: "menu",
+                intent: "menu_type",
+                item: "menu_type",
+                label: "Menu type",
+                current: "side_menu",
+                allowed: { type: "enum", values: ["floating_tab_bar", "clean_tab_bar", "minimal_tab_bar", "tab_bar", "side_menu"] },
+              },
+            ],
+          });
         }
         if (t?.scope === "home_block") {
           const itemId = String(t.item ?? "");

@@ -6,7 +6,7 @@
 import type { AppBlueprint, BlueprintSection, HomeBlock } from "@/schemas/blueprint";
 import type { PersonaTemplate } from "./profiles";
 
-const MAX_MAIN_MENU = 5;
+const MAX_MAIN_MENU = 3;
 
 export interface AuditInput {
   sections: BlueprintSection[];
@@ -20,6 +20,10 @@ export function tapsTo(sectionKey: string, sections: BlueprintSection[], homeBlo
   if (!s) return { taps: 99, path: ["Rubrique absente"] };
   const shortcut = homeBlocks.find((b) => b.targetSectionKey === sectionKey);
   if (shortcut) return { taps: 1, path: ["Home", `Bloc « ${shortcut.title} »`] };
+  const grid = homeBlocks.find((b) => b.kind === "shortcuts_grid");
+  if (grid && sections.slice(0, 4).some((x) => x.key === sectionKey)) {
+    return { taps: 1, path: ["Home", `Bulle « ${s.title} »`] };
+  }
   if (s.inMainMenu) return { taps: 1, path: ["Barre d'onglets", s.title] };
   return { taps: 2, path: ["Onglet « Plus »", s.title] };
 }
@@ -40,16 +44,14 @@ export function runShadowAudit(input: AuditInput): { sections: BlueprintSection[
     let adjustmentMade: string | undefined;
     const target = sections.find((s) => s.key === key);
     if (target && taps > 1) {
-      // Objectif clé à 2 taps : on le rapproche (≤ 2 taps exigé, 1 tap visé pour les 3 personas).
+      // Objectif clé : si la barre d'onglets a encore de la place (< 3 onglets), on promeut en 1 tap ;
+      // à 2 taps (via l'onglet Plus), l'objectif ≤ 2 taps est déjà atteint sans surcharger la Home d'un menu secondaire.
       const mainCount = sections.filter((s) => s.inMainMenu).length;
       if (mainCount < MAX_MAIN_MENU) {
         target.inMainMenu = true;
         adjustmentMade = `« ${target.title} » promue dans la barre d'onglets`;
-      } else if (!homeBlocks.some((b) => b.targetSectionKey === key)) {
-        homeBlocks.push({ order: 2, kind: "links_shortcuts", title: target.title, subtitle: p.goal, targetSectionKey: key });
-        adjustmentMade = `Raccourci « ${target.title} » ajouté en haut de la Home`;
+        ({ taps, path } = tapsTo(key, sections, homeBlocks));
       }
-      ({ taps, path } = tapsTo(key, sections, homeBlocks));
     }
     personas.push({ name: p.name, avatar: p.avatar, goal: p.goal, targetSectionKey: key, tapsRequired: taps, passed: taps <= 2, path, adjustmentMade });
   }

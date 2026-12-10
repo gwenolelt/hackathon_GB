@@ -16,6 +16,9 @@ export type GbRegister = z.infer<typeof GbRegisterSchema>;
 
 export const GbMenuTypeSchema = z.enum(["tab_bar", "floating_tab_bar", "clean_tab_bar", "minimal_tab_bar", "bold_tab_bar", "side_menu"]);
 
+export const LayoutVariantSchema = z.enum(["editorial_story", "visual_grid", "compact_utility", "immersive_showcase"]);
+export type LayoutVariant = z.infer<typeof LayoutVariantSchema>;
+
 export const RawPaletteSchema = z.object({
   primary: z.string(),
   secondary: z.string(),
@@ -88,6 +91,7 @@ export const SectionSchema = z.object({
   items: z.array(SectionItemSchema),
   formFields: z.array(z.object({ label: z.string(), type: z.string(), required: z.boolean() })).optional(),
   liveFeedUrl: z.string().optional(),
+  listLayoutHint: z.string().optional(),
 });
 export type BlueprintSection = z.infer<typeof SectionSchema>;
 
@@ -109,6 +113,7 @@ export const HomeBlockSchema = z.object({
   title: z.string(),
   subtitle: z.string().optional(),
   targetSectionKey: z.string().optional(),
+  layoutHint: z.string().optional(),
 });
 export type HomeBlock = z.infer<typeof HomeBlockSchema>;
 
@@ -151,6 +156,9 @@ export const AppBlueprintSchema = z.object({
     recommendedMenuType: GbMenuTypeSchema,
     proposeRequest: z.string(),
     dropPagesHint: z.array(z.string()),
+    layoutVariant: LayoutVariantSchema.optional(),
+    secondaryFolderName: z.string().optional(),
+    designSignature: z.string().optional(),
   }),
   brandDna: z.object({
     palette: AccessiblePaletteSchema,

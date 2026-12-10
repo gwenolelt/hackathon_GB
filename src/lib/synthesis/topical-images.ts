@@ -51,7 +51,9 @@ const ACTIVITY_THEMES: Array<[RegExp, string[]]> = [
   [/coiff|beaute|esthet|spa|bien[- ]etre|massage/, ["hair salon", "beauty treatment spa"]],
   [/camping|caravan|mobil[- ]?home|glamping/, ["camping tentes caravanes", "emplacement de camping", "camping nature"]],
   [/hotel|hebergement|gite|chambre d/, ["hôtel de charme", "chambre d'hôtel", "gîte rural"]],
-  [/sport|fitness|gym|club/, ["salle de sport", "football", "entraînement"]],
+  [/\b(?:ferr(?:y|ies)|maritime|navire|bateau|transports? par eau|croisiere|portuaire)\b/, ["passenger ferry ship", "ferry harbor sea", "cruise ferry port"]],
+  [/\b(?:transports?|logistique|voyageurs|autocars?|trains?|aerien)\b/, ["modern public transport", "passenger train station"]],
+  [/\b(?:sports?|fitness|gym|clubs?)\b/, ["salle de sport", "football", "entraînement"]],
   [/menuis|charpent|ebenist/, ["carpenter workshop", "woodworking", "wooden furniture craftsman"]],
   [/maco|batiment|construction|renovation|peintre/, ["construction site renovation", "mason bricklaying", "house renovation"]],
   [/jardin|paysag|horticul|fleur/, ["jardin", "paysagiste", "fleurs"]],
@@ -96,7 +98,7 @@ export function relevanceScore(photo: StockPhoto, query: string, ctx: TopicalCon
     const theme = qWords.filter((w) => !place.includes(w));
     return 1 + theme.filter((w) => title.includes(w)).length * 2;
   }
-  if (/scenario|film|plaque|monument|regiment|entree|panneau|affiche|gravure|dessin|carte postale|manuscrit|armoiries|timbre|portrait de|poster|cover|couverture|album/.test(title)) return 0;
+  if (/scenario|film|plaque|monument|regiment|entree|panneau|affiche|gravure|dessin|carte postale|manuscrit|armoiries|timbre|portrait d|btv1b|organizer|pill|vitamin|medicine|poster|cover|couverture|album/.test(title)) return 0;
   const hits = qWords.filter((w) => title.includes(w.replace(/s$/, ""))).length;
   // Tous les mots d'une requête courte (2 mots), 60 % d'une requête longue, doivent se retrouver dans le titre
   // (évite « hôtel » seul → Singapour, « salon » seul → Salon du Livre)
