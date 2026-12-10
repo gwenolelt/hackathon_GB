@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens de l'outil — alignés sur la charte publique GoodBarber (goodbarber.com, Press Kit, Design System GB) :
+ *  - Familles : Plus Jakarta Sans (titres / UI) + Lato (texte courant) — « font pairing » à 2 familles.
+ *  - Couleurs : Cerulean (marque), Gunpowder (encre / neutres bleutés), Begonia (corail d'accent), accents fonctionnels.
+ *  - Rayons généreux (16–40 px), boutons « pill », ombres douces teintées Gunpowder, grille de 4/8 px.
+ * Accessibilité : le Cerulean 500 (#15A0DA) ne fait que ~3:1 sur blanc → réservé aux fonds décoratifs, icônes
+ * et grands titres ; les textes/boutons interactifs utilisent Cerulean 700 (#006792, 6,4:1) pour rester WCAG AA.
+ */
+@theme {
+  --font-sans: var(--font-lato), "Lato", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, monospace;
+
+  --color-cerulean-40: #e9f9ff;
+  --color-cerulean-60: #dff6ff;
+  --color-cerulean-100: #c3ecfc;
+  --color-cerulean-300: #6fcbf0;
+  --color-cerulean-500: #15a0da;
+  --color-cerulean-600: #0089c2;
+  --color-cerulean-700: #006792;
+  --color-cerulean-800: #004461;
+
+  --color-ink-900: #0f1d2c;
+  --color-ink-850: #1c2a39;
+  --color-ink-800: #293548;
+  --color-ink-710: #3f4960;
+  --color-ink-600: #59677e;
+  --color-ink-500: #728198;
+  --color-ink-300: #a0b5cc;
+  --color-ink-200: #cbd8e5;
+  --color-ink-100: #e1e9f1;
+  --color-ink-50: #eaf4fb;
+  --color-mist: #f5f7f8;
+
+  --color-begonia-50: #fff2e3;
+  --color-begonia-100: #ffe0e2;
+  --color-begonia-400: #fe6c75;
+  --color-begonia-500: #e1545d;
+  --color-begonia-700: #b3323b;
+
+  --color-leaf-500: #4dd35b;
+  --color-leaf-700: #1e7a2a;
+  --color-mint-500: #16d8a8;
+  --color-emerald-600: #009872;
+  --color-emerald-700: #00745a;
+  --color-sun-400: #ffb421;
+  --color-sun-50: #fff6e0;
+  --color-sun-800: #7a4f00;
+  --color-iris-400: #8c83f0;
+  --color-iris-600: #5246c4;
+  --color-iris-50: #f0eeff;
+  --color-violet-600: #863bf4;
+
+  --radius-xxs: 4px;
+  --radius-xs: 8px;
+  --radius-s: 12px;
+  --radius-m: 16px;
+  --radius-l: 24px;
+  --radius-xl: 32px;
+  --radius-2xl: 40px;
+
+  --shadow-soft: 0 1px 2px rgba(63, 73, 96, 0.06), 0 8px 24px rgba(63, 73, 96, 0.06);
+  --shadow-lift: 0 2px 4px rgba(63, 73, 96, 0.06), 0 16px 40px rgba(63, 73, 96, 0.1);
+  --shadow-glow: 0 0 0 6px rgba(21, 160, 218, 0.14);
+
+  --animate-pulse-dot: pulse-dot 1.4s ease-in-out infinite;
+  --animate-fade-up: fade-up 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-radar: radar 2.8s linear infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes pulse-dot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.6); opacity: 0.35; }
+  }
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes radar {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    background: var(--color-mist);
+    color: var(--color-ink-850);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    color: var(--color-ink-850);
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-cerulean-500);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: var(--color-cerulean-100);
+  }
+}
+
+@layer components {
+  .card {
+    background: #fff;
+    border-radius: var(--radius-l);
+    box-shadow: var(--shadow-soft);
+    border: 1px solid rgba(160, 181, 204, 0.25);
+  }
+  .eyebrow {
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-cerulean-700);
+  }
+  .skeleton {
+    background: linear-gradient(90deg, var(--color-ink-50) 0%, #fff 50%, var(--color-ink-50) 100%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
+  .console-scroll::-webkit-scrollbar { width: 8px; }
+  .console-scroll::-webkit-scrollbar-thumb { background: rgba(160, 181, 204, 0.25); border-radius: 8px; }
+  .hero-grid {
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(21, 160, 218, 0.16), transparent 42%),
+      radial-gradient(circle at 92% 10%, rgba(254, 108, 117, 0.12), transparent 38%),
+      radial-gradient(circle at 50% 100%, rgba(140, 131, 240, 0.1), transparent 45%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
