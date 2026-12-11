@@ -320,9 +320,9 @@ OPENAI_MODEL=gpt-4o-mini
 GOODBARBER_MCP_URL=https://mcp.goodbarber.dev/v2/mcp
 GOODBARBER_PUBLIC_API_KEY=
 
-# Recherche Web pour la découverte OSINT (au moins un recommandé)
+# Recherche Web OSINT : DuckDuckGo est intégré sans clé ; fournisseurs configurés prioritaires
 TAVILY_API_KEY=
-# ou SERPER_API_KEY= / BRAVE_SEARCH_API_KEY=
+# options supplémentaires : SERPER_API_KEY= / BRAVE_SEARCH_API_KEY=
 
 # Optionnel : Google Places pour avis/horaires enrichis
 GOOGLE_PLACES_API_KEY=

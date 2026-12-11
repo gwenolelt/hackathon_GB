@@ -53,11 +53,12 @@ Une fois l'entité confirmée (avec éventuels liens/description ajoutés par l'
 
 ### Cercle 2 — Découverte Web & Exploration Profonde
 1. **Recherche d'URLs canoniques** (si non fournie par l'utilisateur ni par Service Public) :
-   - Interrogation d'une API de recherche web (ex. **Tavily**, **Serper/Google Search**, **Brave Search** ou **Exa** — configurable via `.env`) avec des requêtes ciblées :
-     - `"{nom}" "{ville}"` (trouver le site officiel + fiche annuaire/Google),
-     - `"{nom}" "{ville}" site:instagram.com OR site:facebook.com OR site:linkedin.com OR site:youtube.com`,
-     - `"{nom}" "{ville}" avis OR menu OR horaires OR tarifs`.
-   - **Scoring de pertinence d'URL** (anti-homonymes !) : vérifier que le domaine ou la page mentionne bien la ville, le code postal, le téléphone ou l'activité cohérente avant de le retenir comme site officiel.
+   - Interrogation prioritaire du moteur configuré (**Tavily**, **Serper/Google Search** ou **Brave Search** — clés dans `.env`), puis repli sur **DuckDuckGo** (sans clé API). Garder d'abord des recherches larges par nom pour les marques connues, puis ajouter ville, dénomination légale et SIRET/SIREN pour lever les homonymes :
+     - `"{nom}" site officiel`, puis `"{nom}" "{ville}" site officiel`,
+     - `"{dénomination légale}" {SIRET} {SIREN} site officiel`,
+     - `"{nom}" "{ville}" Instagram OR Facebook OR LinkedIn OR YouTube`.
+   - Les résultats DuckDuckGo sont lus via sa page HTML publique ; si un moteur est bloqué ou expire, les autres sources et la vérification de domaines restent disponibles. Aucun CAPTCHA/login n'est contourné.
+   - **Scoring de pertinence d'URL** (anti-homonymes !) : vérifier que le domaine ou la page mentionne bien la ville, le code postal, le téléphone ou l'activité cohérente avant de le retenir comme site officiel. Si la dénomination SIRENE est plus longue que la marque (ex. enseigne vs société mère), accepter le rapprochement uniquement si un mot distinctif est présent à la fois dans le titre et le domaine ou sur la page du domaine candidat.
 2. **Crawl intelligent du site officiel** (max 8 à 12 pages pertinentes, sans aspirer tout Internet) :
    - Priorité : `Home`, `sitemap.xml`, pages détectées comme *À propos / Histoire*, *Menu / Tarifs / Services / Boutique*, *Contact / Horaires / Accès*, *Agenda / Événements*, *Actualités / Blog*, *FAQ*.
    - **Extraction structurée prioritaire** :

@@ -153,7 +153,7 @@ export async function runDiscovery(runId: string, inputEntity: EntityCandidate, 
       : Promise.resolve(undefined);
 
   /* ---------------- Cercle 2 : découverte web ---------------- */
-  emit({ type: "stage", stage: "web_search", status: "running", label: "Recherche web & présence locale", detail: hasWebSearchProvider() ? "Moteur de recherche configuré + Wikidata" : "Wikidata + vérification de domaines (aucune clé de recherche configurée)" });
+  emit({ type: "stage", stage: "web_search", status: "running", label: "Recherche web & présence locale", detail: hasWebSearchProvider() ? "DuckDuckGo + moteur configuré éventuel + Wikidata" : "Wikidata + vérification de domaines (aucune clé de recherche configurée)" });
   // Fiche OpenStreetMap de l'entité elle-même : site, téléphone, horaires, réseaux saisis par la communauté
   const osmPlace =
     entity.coordinates && entity.kind !== "public_body"
